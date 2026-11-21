@@ -8,12 +8,15 @@ import type { SimulationRate } from './clock.js';
 import { SeededRandom } from './random.js';
 import { ResourceArbiter, compareRequests, compareIds } from './resources.js';
 import type { ResourceRequest } from './resources.js';
+import { SurfaceController } from './surface.js';
+import type { SurfaceScenario } from './surface.js';
 
 export interface EngineConfiguration {
   scenarioId: string;
   airportDatasetId: string;
   seed: number;
   conflictZones?: readonly ConflictZone[];
+  surface?: SurfaceScenario;
 }
 
 export interface QueuedResourceRequest {
@@ -40,7 +43,7 @@ interface ScheduledEvent {
   event: EventInput;
 }
 
-/** Foundation timeline only: no aircraft controllers or motion are implemented yet. */
+/** Authoritative fixed-step timeline, resource coordination, and optional synthetic surface motion. */
 export class SimulationEngine {
   private readonly clock = new SimulationClock();
   private readonly random: SeededRandom;
@@ -52,6 +55,7 @@ export class SimulationEngine {
   private readonly resourceRequests = new Map<string, WaitingRequest>();
   private resourceReleases: { tick: number; requestId: string }[] = [];
   private readonly resourceRequestIds = new Set<string>();
+  private readonly surface: SurfaceController | undefined;
 
   constructor(config: EngineConfiguration) {
     if (!config.scenarioId || !config.airportDatasetId) {
@@ -70,6 +74,13 @@ export class SimulationEngine {
       routes: {},
       events: [],
     };
+    this.surface = config.surface
+      ? new SurfaceController(
+          config.surface,
+          config.conflictZones ?? [],
+          this.world,
+        )
+      : undefined;
   }
 
   get tick(): number {
@@ -101,6 +112,8 @@ export class SimulationEngine {
 
   /** Participant IDs do not imply a spawned aircraft, a clearance, or motion. */
   scheduleResourceRequest(tick: number, request: QueuedResourceRequest): void {
+    if (request.id.startsWith('surface:'))
+      throw new Error('The surface request namespace is reserved');
     assertTickCount(tick);
     if (tick <= this.tick)
       throw new RangeError('Resource request must be scheduled in the future');
@@ -136,6 +149,18 @@ export class SimulationEngine {
     if (!this.resourceRequestIds.has(requestId))
       throw new Error(`Unknown resource request: ${requestId}`);
     this.resourceReleases.push({ tick, requestId });
+  }
+
+  scheduleTaxiClearance(
+    tick: number,
+    aircraftId: string,
+    validForTicks: number,
+  ): void {
+    assertTickCount(tick);
+    if (tick <= this.tick)
+      throw new RangeError('Taxi clearance must be scheduled in the future');
+    if (!this.surface) throw new Error('No surface scenario configured');
+    this.surface.scheduleClearance(tick, aircraftId, validForTicks);
   }
 
   /** Lower priority numbers run first; insertion order breaks ties. Tick 0 is initial state. */
@@ -174,6 +199,8 @@ export class SimulationEngine {
     while (this.world.tick < this.clock.tick) {
       this.world.tick += 1;
       this.processResources();
+      this.surface?.move(this.world, this.arbiter, (event) => this.emit(event));
+      if (this.surface) this.syncReservations();
       while (this.pending[0] && this.pending[0].tick <= this.world.tick) {
         const scheduled = this.pending.shift()!;
         this.emit(scheduled.event);
@@ -265,7 +292,18 @@ export class SimulationEngine {
       this.resourceRequests.delete(request.id);
       return false;
     });
-    for (const decision of this.arbiter.reserveBatch(eligible)) {
+    const surfaceRequests =
+      this.surface?.prepare(this.world, (event) => this.emit(event)) ?? [];
+    for (const decision of this.arbiter.reserveBatch([
+      ...eligible,
+      ...surfaceRequests,
+    ])) {
+      if (this.surface?.ownsRequest(decision.requestId)) {
+        this.surface.acceptDecision(this.world, decision, (event) =>
+          this.emit(event),
+        );
+        continue;
+      }
       const waiting = this.resourceRequests.get(decision.requestId)!;
       if (decision.granted) {
         for (const reservation of decision.reservations) {
@@ -295,6 +333,10 @@ export class SimulationEngine {
         waiting.denied = true;
       }
     }
+    this.syncReservations();
+  }
+
+  private syncReservations(): void {
     this.world.reservations = Object.fromEntries(
       this.arbiter
         .getReservations()

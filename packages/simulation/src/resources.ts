@@ -9,6 +9,8 @@ export interface ResourceRequest {
   priority: number;
   startsTick: number;
   endsTick: number;
+  /** Conservative movement protection: block all other bookings until explicit release. */
+  retainUntilReleased?: boolean;
 }
 
 export type ResourceDecision =
@@ -75,6 +77,10 @@ export class ResourceArbiter {
       throw new RangeError('Invalid reservation interval or request tick');
     if (this.grantedRequests.has(request.id))
       throw new Error(`Request already granted: ${request.id}`);
+    if (request.retainUntilReleased && request.startsTick !== this.currentTick)
+      throw new RangeError(
+        'Explicit-release claims must start at the current tick',
+      );
     if (
       !request.resourceIds.length ||
       new Set(request.resourceIds).size !== request.resourceIds.length
@@ -102,8 +108,10 @@ export class ResourceArbiter {
           (reservation) =>
             (reservation.status === 'ACTIVE' ||
               reservation.status === 'SCHEDULED') &&
-            request.startsTick < reservation.endsTick &&
-            reservation.startsTick < request.endsTick &&
+            (request.retainUntilReleased ||
+              reservation.releasePolicy === 'EXPLICIT' ||
+              (request.startsTick < reservation.endsTick &&
+                reservation.startsTick < request.endsTick)) &&
             request.resourceIds.some((id) =>
               this.conflicts(id, reservation.resourceId),
             ),
@@ -126,6 +134,9 @@ export class ResourceArbiter {
             status:
               request.startsTick === this.currentTick ? 'ACTIVE' : 'SCHEDULED',
             requestId: request.id,
+            ...(request.retainUntilReleased
+              ? { releasePolicy: 'EXPLICIT' as const }
+              : {}),
           }));
         for (const reservation of granted)
           this.reservations.set(reservation.id, reservation);
@@ -148,6 +159,7 @@ export class ResourceArbiter {
     for (const reservation of this.reservations.values()) {
       if (reservation.status !== 'ACTIVE' && reservation.status !== 'SCHEDULED')
         continue;
+      if (reservation.releasePolicy === 'EXPLICIT') continue;
       const status =
         tick >= reservation.endsTick
           ? 'EXPIRED'

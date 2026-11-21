@@ -9,8 +9,9 @@ A browser-based, autonomous airport operations simulator centered on Seattle–T
 The previous session supplied the design package below. Development now includes a
 headless deterministic timeline, fixed-step clock, seeded random generator, atomic
 resource reservations, automatic waiting/retry, and automated tests. Aircraft motion,
-airport data, operational controllers, and the browser UI
-are still pending. See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
+synthetic taxi routing, taxi clearances, and guarded ground movement are implemented.
+Real airport data, flight/runway controllers, turns, and the browser UI are still
+pending. See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
 for the review, implemented scope, and next slice.
 
 Requires Node.js 20.19+ and npm. From this directory:
@@ -19,6 +20,7 @@ Requires Node.js 20.19+ and npm. From this directory:
 npm ci
 npm run check
 npm run demo
+npm run demo:surface
 ```
 
 `npm run demo` shows two fictional aircraft IDs competing for a synthetic runway:
@@ -26,6 +28,13 @@ SIM101 receives a reservation at tick 1 while SIM202 waits; release at tick 20
 allows SIM202 to receive its reservation, which is released at tick 40. It prints
 the event timeline and final state. These IDs are resource request participants;
 aircraft entities, clearances, and movement are not yet modeled.
+
+`npm run demo:surface` runs the moving aircraft demo: two aircraft initially hold
+for taxi clearance, then take turns through a shared synthetic intersection,
+accelerate and brake along straight routes, and stop at their destination hold
+positions. Logs show both simulated seconds and ticks (1 tick = 0.1 seconds).
+This demo populates aircraft, route, clearance, and reservation state. All geometry
+and performance values are fictional; no runway entry is modeled.
 
 `npm run test:watch` runs tests
 during development. `npm run format` formats source and documentation. There is

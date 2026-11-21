@@ -152,4 +152,13 @@
 
 ## Next action
 
-Implement tickets 1–3 with a **synthetic test map**, proving deterministic state and resource behavior before attempting the full real-world Sea-Tac import. In parallel, identify a valid first stand and route using current official airport diagrams.
+Foundation tooling, deterministic clock/RNG/timeline, atomic resource arbitration,
+and the first straight-line synthetic taxi demo are implemented. Run `npm run check`
+for the headless checks and `npm run demo:surface` for two aircraft taking turns
+through a shared taxi intersection. This does not complete M0, M1, or the full
+departure/arrival milestones; see [implementation status](IMPLEMENTATION_STATUS.md).
+
+Next, connect the authoritative engine to a worker-backed debug scene with pause,
+rate controls, aircraft selection, routes, and resource overlays. Continue with
+flight/runway guards and curved guidance toward the arrival-to-stand vertical slice.
+Real-world Sea-Tac geometry remains a separate dated-source validation task.

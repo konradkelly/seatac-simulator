@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "npm run typecheck && npm test && npm run format:check && npm run build",
-    "demo": "npm run build && node dist/scripts/demo.js"
+    "demo": "npm run build && node dist/scripts/demo.js",
+    "demo:surface": "npm run build && node dist/scripts/surface-demo.js"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

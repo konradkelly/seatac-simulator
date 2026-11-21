@@ -168,6 +168,7 @@ export interface AircraftPose {
 
 export type WaitReason =
   | 'NONE'
+  | 'CLEARANCE_REQUIRED'
   | 'RUNWAY_SLOT'
   | 'RUNWAY_CROSSING'
   | 'TAXI_SEGMENT_BUSY'
@@ -225,6 +226,8 @@ export interface Reservation {
   endsTick: SimulationTick;
   status: 'SCHEDULED' | 'ACTIVE' | 'RELEASED' | 'EXPIRED';
   requestId: Id;
+  /** Movement claims retain protection beyond the estimated end until explicitly released. */
+  releasePolicy?: 'EXPLICIT';
 }
 
 export interface RoutePlan {
