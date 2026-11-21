@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "0.3-design",
+  "scenarioId": "SEA-001",
+  "title": "Morning arrivals and departures (fictional)",
+  "notice": "DESIGN FIXTURE ONLY. Synthetic stands/trajectories and unvalidated surface topology. Do not treat as actual Sea-Tac procedures or runway allocations.",
+  "airportCode": "KSEA",
+  "airportDatasetId": "ksea-synthetic-demo-v0",
+  "geometryStatus": "SYNTHETIC",
+  "seed": 20261109,
+  "clock": {
+    "startUtc": "2026-11-09T14:30:00Z",
+    "tickSeconds": 0.1,
+    "durationSeconds": 1500
+  },
+  "config": {
+    "flow": "SOUTH",
+    "arrivalRunwayDirectionIds": ["16C"],
+    "departureRunwayDirectionIds": ["16C"],
+    "weatherPreset": "CLEAR",
+    "separationPolicyId": "CONSERVATIVE_DEMO_V0",
+    "groundCongestionPolicyId": "RESERVATION_BASED_V0"
+  },
+  "aircraft": [
+    {
+      "id": "ARR-001",
+      "callsign": "SIM101",
+      "aircraftTypeId": "B738-DEMO",
+      "initialPhase": "ARRIVAL_SEQUENCING",
+      "spawnOffsetSeconds": 0,
+      "assignedRunwayDirectionId": "16C",
+      "trajectoryTemplateId": "SYNTHETIC_FINAL_16C",
+      "targetStandId": "DEMO_STAND_A"
+    },
+    {
+      "id": "ARR-002",
+      "callsign": "SIM102",
+      "aircraftTypeId": "A320-DEMO",
+      "initialPhase": "ARRIVAL_SEQUENCING",
+      "spawnOffsetSeconds": 180,
+      "assignedRunwayDirectionId": "16C",
+      "trajectoryTemplateId": "SYNTHETIC_FINAL_16C",
+      "targetStandId": "DEMO_STAND_B"
+    },
+    {
+      "id": "DEP-001",
+      "callsign": "SIM201",
+      "aircraftTypeId": "B738-DEMO",
+      "initialPhase": "READY_FOR_PUSHBACK",
+      "spawnOffsetSeconds": 0,
+      "assignedRunwayDirectionId": "16C",
+      "initialStandId": "DEMO_STAND_C",
+      "intent": "DEPART"
+    },
+    {
+      "id": "TURN-001",
+      "callsign": "SIM301",
+      "aircraftTypeId": "E175-DEMO",
+      "initialPhase": "TURNAROUND",
+      "spawnOffsetSeconds": 0,
+      "initialStandId": "DEMO_STAND_D",
+      "turnaroundTemplateId": "STANDARD_NARROWBODY_DEMO",
+      "intent": "TURNAROUND_THEN_DEPART"
+    }
+  ],
+  "validation": {
+    "mustNotHaveConflictingResourceGrants": true,
+    "mustNotHaveUnauthorizedRunwayEntry": true,
+    "mustNotDoubleOccupyStand": true,
+    "mustBeDeterministicForSameSeed": true,
+    "expectedQueueOrHoldEventAfterControllerTuning": true
+  }
+}
