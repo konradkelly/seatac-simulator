@@ -10,8 +10,10 @@ The previous session supplied the design package below. Development now includes
 headless deterministic timeline, fixed-step clock, seeded random generator, atomic
 resource reservations, automatic waiting/retry, and automated tests. Aircraft motion,
 synthetic taxi routing, taxi clearances, and guarded ground movement are implemented.
-Real airport data, flight/runway controllers, turns, and the browser UI are still
-pending. See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
+A local React / React Three Fiber browser view now renders worker-driven snapshots,
+with playback controls, aircraft inspection, overlays, and a decision timeline.
+Real airport data, flight/runway controllers, and turns are still pending.
+See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
 for the review, implemented scope, and next slice.
 
 Requires Node.js 20.19+ and npm. From this directory:
@@ -19,6 +21,27 @@ Requires Node.js 20.19+ and npm. From this directory:
 ```sh
 npm ci
 npm run check
+npm run dev
+```
+
+Open **http://127.0.0.1:5173/**. The simulation starts paused. Select **Run**
+or step forward; ground clearances arrive at 1.0 simulated seconds. Use 10× to
+watch both taxi journeys finish quickly. Reset returns to the same initial state.
+The scene fills the window, with controls floating over it. Use the left-hand dock
+to open **Traffic**, **Aircraft**, **Resources**, **Timeline**, or **View** panels.
+One panel opens at a time; click its dock button again or its close button to hide
+it. In normal window mode, Escape also closes the panel. Selecting an aircraft in
+the traffic list or scene opens its inspector. Playback remains available in the
+bottom bar while panels display live simulation data.
+
+**View** contains perspective, top-down, and selected-aircraft follow cameras plus
+route, reservation, and node overlays. The top-right fullscreen icon optionally
+hides browser chrome when supported; Escape exits browser fullscreen first.
+Hidden browser tabs auto-pause.
+
+For headless demos:
+
+```sh
 npm run demo
 npm run demo:surface
 ```
@@ -36,9 +59,23 @@ positions. Logs show both simulated seconds and ticks (1 tick = 0.1 seconds).
 This demo populates aircraft, route, clearance, and reservation state. All geometry
 and performance values are fictional; no runway entry is modeled.
 
-`npm run test:watch` runs tests
-during development. `npm run format` formats source and documentation. There is
-no browser development server yet; `SEA-001` remains a design fixture.
+`npm run build` builds the engine plus a static browser app in `dist/web`.
+`npm run preview` serves that production build at **http://127.0.0.1:4173/**.
+`npm run check` checks all TypeScript targets, runs tests and formatting checks,
+builds both targets, and smoke-tests the bundled worker using Node message transport.
+`npm run test:watch` runs tests during development; `npm run format` formats files.
+`SEA-001` remains a design fixture. The browser runs only the synthetic taxi case.
+
+## Stack
+
+- **Interface:** React 19 and TypeScript, built with Vite.
+- **3D view:** React Three Fiber 9 and Three.js, with procedural aircraft and scene geometry.
+- **Simulation:** pure TypeScript, fixed 0.1s ticks, running inside a module Web Worker.
+- **Checks:** Vitest, separate engine/browser/worker type checks, Prettier, and GitHub Actions.
+
+The app needs WebGL for the 3D view. No backend, account, external imagery, or live
+airport feed is required. Event exports contain the current decision log, not a
+complete resumable simulation save.
 
 ## Read in this order
 
@@ -55,7 +92,7 @@ no browser development server yet; `SEA-001` remains a design fixture.
 - React + TypeScript + React Three Fiber + Three.js, desktop-first.
 - Pure TypeScript simulation core in a Web Worker. Optional Node backend deferred.
 - Fixed simulation tick, deterministic event ordering, seeded randomness, saved scenario inputs.
-- Local East-North-Up coordinates in meters internally; renderer maps `(east, north, up)` to Three.js `(x, z, y)`.
+- Local East-North-Up coordinates in meters internally; renderer uses Three.js `(x, y, z) = (east, up, -north)` with aircraft noses along local `-Z`.
 - A 3D airspace trajectory model and a separate directed, attributed surface graph.
 - Navigation, permissions, reservations and aircraft motion remain separate concerns.
 - An authoritative engine advances world state; UI only sends commands and renders snapshots.

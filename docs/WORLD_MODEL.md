@@ -18,7 +18,7 @@ Seeded RNG ──────────┘                   └─> Ordered d
 
 - Source geography: WGS84 latitude/longitude and source elevation with datum/units recorded.
 - Internal 3D: local **East-North-Up** meters relative to a fixed published-origin coordinate near SEA; fields are `eastM`, `northM`, `upM`.
-- Rendering transform: Three.js `(x, y, z) = (eastM, upM, northM)`; use one well-tested adapter.
+- Rendering transform: Three.js `(x, y, z) = (eastM, upM, -northM)`; the implemented adapter preserves handedness. Aircraft noses point along local `-Z`; clockwise-from-north heading maps to negative Three.js Y rotation. This replaces the planning draft's reflected `+northM` mapping.
 - Keep `altitudeMslM` and `terrainHeightMslM` separate so AGL is well-defined; no silent interchange of AGL and MSL.
 - Persist simulation timestamps in integer ticks; `tickSeconds = 0.1` for v0.1; UTC only for display or scenario entry. Do not couple simulation to wall clock.
 - Ground headings are in radians, clockwise from true north; use explicit conversion before orienting Three.js objects. Wind vectors use the same frame with documented meteorological convention.

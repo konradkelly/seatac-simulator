@@ -158,7 +158,15 @@ for the headless checks and `npm run demo:surface` for two aircraft taking turns
 through a shared taxi intersection. This does not complete M0, M1, or the full
 departure/arrival milestones; see [implementation status](IMPLEMENTATION_STATUS.md).
 
-Next, connect the authoritative engine to a worker-backed debug scene with pause,
-rate controls, aircraft selection, routes, and resource overlays. Continue with
-flight/runway guards and curved guidance toward the arrival-to-stand vertical slice.
-Real-world Sea-Tac geometry remains a separate dated-source validation task.
+The worker-backed React/R3F debug scene is now implemented: run `npm run dev` for
+pause, rate controls, aircraft selection, routes, resource overlays, and the event
+timeline. The automated checks cover 99 tests plus the production worker transport.
+The scene now fills the viewport, with toggleable Traffic, Aircraft, Resources,
+Timeline, and View panels, persistent playback, and optional browser fullscreen.
+Desktop Chrome visual checks cover the scene, fullscreen entry/exit, live panel
+data, selection, camera switching, Escape dismissal, and reset. Mobile and remaining
+overlay/download interaction checks are still pending.
+
+Next, complete the remaining UI checks, then add flight/runway guards and curved guidance toward
+the arrival-to-stand vertical slice. Real-world Sea-Tac geometry remains a separate
+dated-source validation task.
