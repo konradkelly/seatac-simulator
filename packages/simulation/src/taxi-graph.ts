@@ -1,15 +1,11 @@
 import type {
   AircraftType,
   ConflictZone,
-  EnuPointM,
   TaxiEdge,
   TaxiNode,
 } from '../../../src/contracts.js';
 import { compareIds } from './resources.js';
-
-export function distance(a: EnuPointM, b: EnuPointM): number {
-  return Math.hypot(b.eastM - a.eastM, b.northM - a.northM, b.upM - a.upM);
-}
+import { describeTaxiEdge, distance } from './taxi-path.js';
 
 /** Dated real-world import validation remains separate; this validates synthetic graph structure. */
 export class TaxiGraph {
@@ -60,9 +56,7 @@ export class TaxiGraph {
         )
       )
         throw new Error('Invalid centerline');
-      let length = 0;
-      for (let i = 1; i < edge.centerline.length; i++)
-        length += distance(edge.centerline[i - 1]!, edge.centerline[i]!);
+      const length = describeTaxiEdge(edge).lengthM;
       if (
         Math.abs(length - edge.lengthM) > 1e-3 ||
         distance(edge.centerline[0]!, from.position) > 1e-6 ||
@@ -107,7 +101,9 @@ export class TaxiGraph {
           (edge.maxWingspanM !== undefined &&
             edge.maxWingspanM < type.wingspanM) ||
           (edge.minTurnRadiusM !== undefined &&
-            edge.minTurnRadiusM < type.minGroundTurnRadiusM)
+            edge.minTurnRadiusM < type.minGroundTurnRadiusM) ||
+          (edge.curve !== undefined &&
+            describeTaxiEdge(edge).arc!.radiusM < type.minGroundTurnRadiusM)
         )
           continue;
         const cost =

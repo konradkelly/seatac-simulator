@@ -14,3 +14,25 @@ export { createTaxiMotionProfile, sampleTaxiMotion } from './taxi-motion.js';
 export { transitionSurfacePhase } from './surface.js';
 export type { SurfaceScenario, TaxiJourney } from './surface.js';
 export { createSyntheticSurfaceConfig } from './synthetic-surface.js';
+export { TaxiPath, describeTaxiEdge, sampleTaxiLeg } from './taxi-path.js';
+export {
+  createCurvedSurfaceConfig,
+  getDebugScenario,
+} from './debug-scenarios.js';
+export { RunwayCoordinator } from './runway.js';
+export { createSyntheticArrivalToStandConfig } from './synthetic-arrival-stand.js';
+export type { ArrivalGroundConfiguration } from './arrival-ground.js';
+export type { TurnaroundPushbackConfiguration } from './turnaround-pushback.js';
+export {
+  createSyntheticTurnaroundConfig,
+  scheduleBusyPushbackCorridor,
+} from './synthetic-turnaround.js';
+export type {
+  RunwayConfiguration,
+  RunwayCrossingDefinition,
+  CrossingRequest,
+} from './runway.js';
+export {
+  createRunwayCrossingConfig,
+  scheduleRunwayCrossingDemo,
+} from './synthetic-runway.js';

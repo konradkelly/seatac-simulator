@@ -464,6 +464,29 @@ input[type='checkbox'] {
   background: #243c4888;
   border-radius: 0 6px 6px 0;
 }
+.crossing-action {
+  padding: 14px;
+  margin-top: 16px;
+  border: 1px solid #689c9799;
+  border-radius: 7px;
+  background: #1c373e;
+}
+.crossing-action p {
+  font-size: 0.875rem;
+  line-height: 1.6;
+  margin: 9px 0 12px;
+  color: #c1d7df;
+}
+.crossing-action button {
+  width: 100%;
+}
+.crossing-action small {
+  display: block;
+  margin-top: 9px;
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: 0.8125rem;
+}
 .constraint-box p {
   font-size: 0.875rem;
   line-height: 1.65;
@@ -576,6 +599,21 @@ input[type='checkbox'] {
 .camera-options {
   display: grid;
   gap: 8px;
+}
+.scenario-picker,
+.scenario-picker .select-wrap,
+.scenario-picker select {
+  width: 100%;
+}
+.scenario-picker select {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.scenario-hint {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  line-height: 1.6;
+  margin-top: 9px;
 }
 .camera-options button {
   justify-content: flex-start;
@@ -997,4 +1035,28 @@ td {
   .scene-help {
     bottom: 8px;
   }
+}
+.service-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.service-list li > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.8rem;
+}
+.service-list small {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.service-list progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin-top: 5px;
+  accent-color: #55e1d1;
 }

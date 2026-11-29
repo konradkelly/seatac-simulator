@@ -1,6 +1,6 @@
 # Sea-Tac Airport & Nearby Airspace Simulator
 
-**Planning package v0.3 + engine foundations — updated 2026-11-21**
+**Planning package v0.3 + engine foundations — updated 2026-11-29**
 
 A browser-based, autonomous airport operations simulator centered on Seattle–Tacoma International Airport (SEA/KSEA). Its purpose is to model coherent aircraft decisions and airport resource conflicts—not to provide a certified training device or operational ATC guidance.
 
@@ -12,7 +12,12 @@ resource reservations, automatic waiting/retry, and automated tests. Aircraft mo
 synthetic taxi routing, taxi clearances, and guarded ground movement are implemented.
 A local React / React Three Fiber browser view now renders worker-driven snapshots,
 with playback controls, aircraft inspection, overlays, and a decision timeline.
-Real airport data, flight/runway controllers, and turns are still pending.
+Analytic curved taxi guidance, scoped runway crossing authority, and a synthetic
+arrival/landing/runway-exit controller and ground/ramp handoff to a stand are
+implemented. Turnaround service dependencies and protected reverse pushback extend
+the arrival through a seventh debug scenario.
+Real airport data, multi-aircraft arrival sequencing, taxi-out from the pushback
+endpoint, and lineup/takeoff motion are still pending.
 See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
 for the review, implemented scope, and next slice.
 
@@ -35,7 +40,47 @@ the traffic list or scene opens its inspector. Playback remains available in the
 bottom bar while panels display live simulation data.
 
 **View** contains perspective, top-down, and selected-aircraft follow cameras plus
-route, reservation, and node overlays. The top-right fullscreen icon optionally
+route, reservation, and node overlays. Drag to rotate and scroll to zoom, including
+in **Follow** mode; following preserves your angle and distance as the aircraft
+moves. It also contains the **Scenario** selector:
+choose **Curved taxi departures** for two 90-degree taxi turns after the shared
+intersection. Switching scenarios resets and pauses the run; reset preserves the
+selected scenario. The straight case lasts 60 simulated seconds; the curved case
+lasts 120. The curved layout caps speed to respect its configured turning limit.
+Choose **Hold short / runway crossing** for a 60-second case: a scripted runway
+booking blocks the aircraft until 20.0s. Crossing additionally needs a clearance
+for the physical runway and nominated entry, independently of ground taxi permission.
+Choose **Manual crossing request** for an interactive 120-second case. Open
+**Aircraft**, select SIM101, and press **Request runway crossing**. Requests are
+queued at the next simulation tick, including when paused. Run or step to process
+them; the controller will wait for ground permission and runway availability.
+The inspector shows the queued scope and expiry. Ground taxi permission and the
+20-second scripted booking still run automatically. Without your request, the
+aircraft remains stopped even after the runway becomes free.
+Choose **Arrival / landing / runway exit** for a 180-second isolated flight case.
+The synthetic narrowbody approaches at **140 knots**, follows a three-degree descent
+into a short flare, and lands on a fictional 3,000m runway. It touches down at 46.6s,
+begins exiting at 91.2s, clears the runway with its full modeled footprint at 107.9s,
+and stops beyond it at 131.8s. Aircraft speed displays use **knots (kt)**; internal
+engine units remain meters per second. Follow camera is useful for inspecting the
+approach. This slice stops with the route to a stand pending.
+Choose **Arrival to stand** for the complete synthetic arrival-to-parking case
+(six simulated minutes). After stopping clear of the runway, the aircraft receives
+ground permission at 134.9s, taxis to the ramp boundary, stops for handoff at 186.2s,
+receives separate ramp permission at 189.2s, and parks at **DEMO-A1** at 241.0s.
+The stand stays reserved while occupied; taxi and ramp lanes are released after
+parking. The Aircraft and Resources panels show stand assignment, ramp permission,
+and occupancy. Use 10× playback and the Follow camera to watch the full sequence.
+Choose **Arrival / turnaround / pushback** to continue from parking through seven
+dependent service tasks, separate ramp pushback permission, and a curved reverse
+tug path. Services finish at 301.1s; pushback starts at 306.1s, stops at 407.8s,
+and completes tug disconnection at 410.8s. The Aircraft panel shows service progress
+and tug status. The stand is then released, while the occupied corridor and lanes
+stay protected. This case ends stopped at the taxi-ready position; taxi-out and
+takeoff are not implemented yet. Service durations and tug performance are compressed
+fictional values. Desktop Chrome checks cover this sequence, pause/step/reset,
+follow-camera rendering, and resource/timeline displays.
+The top-right fullscreen icon optionally
 hides browser chrome when supported; Escape exits browser fullscreen first.
 Hidden browser tabs auto-pause.
 
@@ -44,6 +89,14 @@ For headless demos:
 ```sh
 npm run demo
 npm run demo:surface
+npm run demo:curves
+npm run demo:runway
+npm run demo:arrival
+npm run demo:arrival -- --blocked
+npm run demo:stand
+npm run demo:stand -- --stand-busy
+npm run demo:turnaround
+npm run demo:turnaround -- --corridor-busy
 ```
 
 `npm run demo` shows two fictional aircraft IDs competing for a synthetic runway:
@@ -59,12 +112,39 @@ positions. Logs show both simulated seconds and ticks (1 tick = 0.1 seconds).
 This demo populates aircraft, route, clearance, and reservation state. All geometry
 and performance values are fictional; no runway entry is modeled.
 
+`npm run demo:curves` runs the same curved case headlessly. SIM101 completes at
+48.6 simulated seconds; SIM202 starts at 48.7s and completes at 96.3s. Both follow
+40m-radius curves and stop at destination holds. These are modeled values rather
+than aircraft performance specifications.
+
+`npm run demo:runway` shows the hold, booking release, crossing permission, nose
+entry at 27.4s, full-length runway vacating at 35.5s, and final stop at 41.6s.
+`RUNWAY-OP` represents a scripted retained booking, not an animated arrival/departure.
+Both fictional runway directions share one protected resource. Protection remains
+held conservatively until the crossing aircraft stops beyond the strip.
+
 `npm run build` builds the engine plus a static browser app in `dist/web`.
 `npm run preview` serves that production build at **http://127.0.0.1:4173/**.
 `npm run check` checks all TypeScript targets, runs tests and formatting checks,
 builds both targets, and smoke-tests the bundled worker using Node message transport.
 `npm run test:watch` runs tests during development; `npm run format` formats files.
-`SEA-001` remains a design fixture. The browser runs only the synthetic taxi case.
+The blocked arrival CLI case demonstrates a separate climbing go-around when the
+initial runway request is denied; it does not land or teleport back to its start.
+It retains 140 kt, climbs at a modeled 6 m/s, flies straight for 20 seconds, then
+follows a 20-degree-bank turn with a speed-derived radius of about 1,453m. It exits
+the modeled airspace at 83.4s. These are illustrative performance assumptions in
+still air, not a manufacturer flight model or a published KSEA missed approach.
+`npm run demo:stand` runs the complete arrival to stand. With `--stand-busy`, an
+existing stand reservation keeps the arriving aircraft stopped clear of the runway
+until the booking releases at 180.0s; it then taxis and parks at 286.1s. The blocker
+is a resource booking, not an animated second aircraft. This variation is available
+through the CLI and tests; the browser's **Arrival to stand** case starts with a
+free stand.
+`npm run demo:turnaround -- --corridor-busy` adds a logical ramp booking after parking.
+It keeps the ready aircraft at the stand until the corridor releases at 450.0s;
+pushback then completes at 556.7s. The blocker is a resource booking, not an animated
+vehicle. This variant is available in the CLI and tests.
+`SEA-001` remains a design fixture. The browser runs seven synthetic debug cases.
 
 ## Stack
 

@@ -167,6 +167,60 @@ Desktop Chrome visual checks cover the scene, fullscreen entry/exit, live panel
 data, selection, camera switching, Escape dismissal, and reset. Mobile and remaining
 overlay/download interaction checks are still pending.
 
-Next, complete the remaining UI checks, then add flight/runway guards and curved guidance toward
-the arrival-to-stand vertical slice. Real-world Sea-Tac geometry remains a separate
-dated-source validation task.
+Curved taxi guidance is implemented using explicit level circular arcs, tangent
+joins, minimum turn-radius checks, and a modeled lateral acceleration speed cap.
+Select **Curved taxi departures** in the View panel or run `npm run demo:curves`.
+The original straight case remains available. Automated coverage is now 116 tests
+plus the production worker transport, including scenario loading and replay.
+Visual verification of the new curves remains pending after Computer Use stopped
+because it could not confidently determine the browser URL for policy enforcement.
+
+Physical runway ownership and scoped crossing authority are now implemented for
+the synthetic **Hold short / runway crossing** case. Opposite runway directions
+share protection; taxi clearance alone cannot permit a crossing. Run
+`npm run demo:runway` or choose the third scenario in View. Automated coverage is
+143 tests plus worker transport checks across all three cases; new runway visuals
+remain pending browser QA.
+
+An interactive fourth case, **Manual crossing request**, now lets users request
+crossing from the Aircraft panel. The worker queues requests at the next tick;
+the existing controller still checks permissions and resources. The inspector
+shows pending scope/expiry, with duplicate, invalid, completed, and late requests
+rejected. All 157 tests and the bundled-worker checks pass; UI click-through remains
+pending.
+
+An isolated synthetic arrival slice is now implemented: choose **Arrival / landing /
+runway exit** or run `npm run demo:arrival`. It acquires landing permission and runway
+protection, flies final, touches down, decelerates, exits on an arc, and stops clear.
+A denied initial runway grant produces a climbing go-around (`-- --blocked` in the
+CLI). All 174 tests and production-worker checks pass. New arrival visuals remain
+pending verification; stand arrival and multi-aircraft approach sequencing are still
+incomplete.
+
+The sixth case, **Arrival to stand**, now extends that arrival through separate
+ground and ramp permissions to parking at DEMO-A1. It reserves the route and stand
+atomically, waits clear of the runway if blocked, and keeps the stand occupied
+after releasing taxi/ramp lanes. Run `npm run demo:stand`, optionally with
+`-- --stand-busy`, or select the sixth browser case. The original arrival fixture
+remains available. Automated coverage is now 227 tests plus bundled-worker
+completion/reset checks; the new apron and stand visuals remain pending browser QA.
+
+The seventh case, **Arrival / turnaround / pushback**, now continues from parking
+through seven dependent service tasks, ramp pushback permission, tug checks, and a
+curved reverse path. The aircraft stops before tug disconnection and stand release;
+the occupied corridor and lanes remain protected pending taxi-out. Run
+`npm run demo:turnaround`, optionally with `-- --corridor-busy` to exercise a safe
+stand hold and retry. All 276 tests and bundled-worker checks pass.
+
+Desktop Chrome verification on 2026-11-29 covers arrival-to-stand rendering,
+service progress and dependencies, tug connection/reverse motion/disconnection,
+follow camera, pause/step/reset, stand release, corridor retention, and the event
+timeline. The previous Computer Use URL-confidence blocker did not recur on retry.
+Mobile, remaining overlay/download interactions, and the earlier crossing scenarios
+still need their separate UI checks.
+
+Next, continue from the protected pushback endpoint through ramp/ground handoff,
+taxi-out, hold-short, lineup, takeoff and climb-out. Release retained pushback lanes
+only after the full aircraft moves clear. This remains an M3 partial slice, not a
+completed departure. Real-world Sea-Tac geometry and multi-aircraft arrival
+sequencing remain separate tasks.

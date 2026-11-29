@@ -4,6 +4,14 @@ import { readdir } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import { SimulationEngine } from '../dist/packages/simulation/src/engine.js';
 import { createSyntheticSurfaceConfig } from '../dist/packages/simulation/src/synthetic-surface.js';
+import { createCurvedSurfaceConfig } from '../dist/packages/simulation/src/debug-scenarios.js';
+import { createSyntheticArrivalConfig } from '../dist/packages/simulation/src/synthetic-arrival.js';
+import { createSyntheticArrivalToStandConfig } from '../dist/packages/simulation/src/synthetic-arrival-stand.js';
+import { createSyntheticTurnaroundConfig } from '../dist/packages/simulation/src/synthetic-turnaround.js';
+import {
+  createRunwayCrossingConfig,
+  scheduleRunwayCrossingDemo,
+} from '../dist/packages/simulation/src/synthetic-runway.js';
 
 // Execute the actual Vite-built worker using Node message transport. This checks
 // bundled startup and command delivery; it does not replace WebGL/browser UI QA.
@@ -58,8 +66,117 @@ try {
   assert.equal(reset.snapshot.state.tick, 0);
   assert.equal(reset.snapshot.paused, true);
   assert.deepEqual(reset.snapshot.state.events, []);
+  const curved = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-CURVED-TAXI-01',
+  });
+  assert.equal(curved.snapshot.durationTicks, 1200);
+  assert.equal(curved.snapshot.paused, true);
+  const curvedReference = new SimulationEngine(createCurvedSurfaceConfig());
+  curvedReference.scheduleTaxiClearance(10, 'SIM101', 2000);
+  curvedReference.scheduleTaxiClearance(10, 'SIM202', 2000);
+  curvedReference.stepTicks(10);
+  assert.deepEqual(
+    (await command({ kind: 'STEP', ticks: 10 })).snapshot.state,
+    curvedReference.getState(),
+  );
+  const runway = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-RUNWAY-CROSSING-01',
+  });
+  assert.equal(
+    runway.snapshot.state.scenarioId,
+    'SYNTHETIC-RUNWAY-CROSSING-01',
+  );
+  const runwayReference = new SimulationEngine(createRunwayCrossingConfig());
+  scheduleRunwayCrossingDemo(runwayReference);
+  runwayReference.stepTicks(10);
+  assert.deepEqual(
+    (await command({ kind: 'STEP', ticks: 10 })).snapshot.state,
+    runwayReference.getState(),
+  );
   console.log(
-    'Built worker smoke check passed: startup, stepping, validation, live clock, pause, and reset.',
+    'Scripted scenarios verified; checking manual command transport.',
+  );
+  const manual = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-MANUAL-CROSSING-01',
+  });
+  assert.deepEqual(manual.snapshot.crossingRequests, []);
+  const requested = await command({
+    kind: 'REQUEST_CROSSING',
+    aircraftId: 'SIM101',
+  });
+  assert.equal(requested.snapshot.state.tick, 0);
+  assert.equal(requested.snapshot.crossingRequests[0].status, 'SCHEDULED');
+  assert.equal(
+    (await command({ kind: 'REQUEST_CROSSING', aircraftId: 'SIM101' })).kind,
+    'ERROR',
+  );
+  const waiting = await command({ kind: 'STEP', ticks: 10 });
+  assert.equal(waiting.snapshot.crossingRequests[0].status, 'PENDING');
+  assert.equal(waiting.snapshot.state.aircraft.SIM101.groundSpeedMps, 0);
+  assert.deepEqual(
+    (await command({ kind: 'RESET' })).snapshot.crossingRequests,
+    [],
+  );
+  const arrival = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-ARRIVAL-01',
+  });
+  assert.equal(arrival.snapshot.durationTicks, 1800);
+  const arrivalReference = new SimulationEngine(createSyntheticArrivalConfig());
+  arrivalReference.stepTicks(10);
+  assert.deepEqual(
+    (await command({ kind: 'STEP', ticks: 10 })).snapshot.state,
+    arrivalReference.getState(),
+  );
+  const stand = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-ARRIVAL-STAND-01',
+  });
+  assert.equal(stand.snapshot.durationTicks, 3600);
+  let parked;
+  for (let index = 0; index < 241; index++)
+    parked = await command({ kind: 'STEP', ticks: 10 });
+  assert.equal(parked.snapshot.state.aircraft.SIM101.phase, 'AT_STAND');
+  const standReference = new SimulationEngine(
+    createSyntheticArrivalToStandConfig(),
+  );
+  standReference.stepTicks(2410);
+  assert.deepEqual(parked.snapshot.state, standReference.getState());
+  assert.deepEqual(
+    (await command({ kind: 'RESET' })).snapshot.state.reservations,
+    {},
+  );
+  console.log(
+    'Arrival scenarios verified; checking turnaround and pushback completion.',
+  );
+  const turnaround = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-TURNAROUND-01',
+  });
+  assert.equal(turnaround.snapshot.durationTicks, 6000);
+  let pushed;
+  for (let index = 0; index < 440; index++)
+    pushed = await command({ kind: 'STEP', ticks: 10 });
+  const turnaroundReference = new SimulationEngine(
+    createSyntheticTurnaroundConfig(),
+  );
+  turnaroundReference.stepTicks(4400);
+  assert.equal(
+    pushed.snapshot.state.aircraft.SIM101.pushbackStatus,
+    'COMPLETE',
+  );
+  assert.deepEqual(pushed.snapshot.state, turnaroundReference.getState());
+  const turnaroundReset = await command({ kind: 'RESET' });
+  assert.equal(
+    turnaroundReset.snapshot.state.aircraft.SIM101.turnaroundTasks,
+    undefined,
+  );
+  assert.deepEqual(turnaroundReset.snapshot.state.reservations, {});
+  console.log(
+    'Built worker smoke check passed: clock controls, seven scenarios, manual requests, landing, parking, turnaround/pushback completion, and reset.',
   );
 } finally {
   await replies.return();

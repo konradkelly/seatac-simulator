@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-21.
+Updated 2026-11-29.
 
 ## Review of the previous session
 
@@ -224,9 +224,372 @@ browser automation host remains unavailable, but native computer controls provid
 desktop visual QA. Mobile layouts, every overlay toggle, and event downloading
 have not yet been interactively verified.
 
+## Curved taxi guidance and scenario selection
+
+The engine now follows level straight segments and explicit circular arcs joined
+with continuous tangent headings. `TaxiEdge.curve` records the center and turn
+direction. Arc radius, height, endpoints, sample ordering/direction, analytic length,
+and route join tangency are validated. Supported arcs sweep at most 180 degrees;
+bare polyline bends, disconnected joins, slopes, and implicit sharp corners are
+rejected. `TaxiPath` samples position, heading, edge cursor, and local radius by
+distance along the actual centerline, replacing endpoint-to-endpoint interpolation.
+
+Routing filters curves that are tighter than the aircraft's minimum turn radius.
+Curved motion requires an explicit, finite positive modeled lateral acceleration
+limit. Whole-route speed is capped by the slowest edge, aircraft limit, and
+`sqrt(lateralAcceleration * minimumRadius)`. The existing rest-to-rest profile
+supplies longitudinal acceleration and braking; this conservative slice also travels
+straight segments at the route's curve-limited speed. Per-segment speed planning,
+angular acceleration limits, alternate-route search around incompatible joins,
+and general swept-footprint geometry checks remain pending. Routing costs are
+free-flow edge travel-time estimates, not exact curved journey durations.
+
+The original straight crossing remains the default and preserves its event timing.
+The new `SYNTHETIC-CURVED-TAXI-01` fixture gives each aircraft a 242.8m route,
+including a 40m-radius quarter circle after crossing the shared intersection.
+Its fictional lateral acceleration cap of 0.8 m/s² limits speed to about 5.66 m/s.
+SIM101 completes at tick 486 (48.6s); SIM202 starts at tick 487 and completes at
+tick 963 (96.3s). Whole-route resource protection still requires both taxi clearance
+and a retained reservation, released only after the final stopped destination.
+The fixture is tested for nonoverlapping bounding circles covering both aircraft.
+These tests do not establish collision freedom for arbitrary imported geometry.
+
+The browser's View panel now selects between the straight and curved cases.
+`LOAD_SCENARIO` is validated at the worker boundary and atomically creates a fresh
+paused engine at 1×, with a new run ID. Reset preserves the selected case. Snapshot
+metadata includes the scenario-specific duration (600 or 1200 ticks). The inspector
+derives route endpoints/length from scenario data; the scene draws pavement and
+centerlines from the same analytic edge definitions used by engine guidance.
+Aircraft orientation follows each path tangent. The CLI equivalent is
+`npm run demo:curves`.
+
+Validation: all 116 tests pass, including clockwise/counterclockwise geometry,
+heading wraparound, invalid arcs/joins, speed, braking, yaw-rate and lateral limits,
+route feasibility, complete stopping, separation in the supplied fixture, replay
+at all rates with reversed inputs, and scenario loading/reset/completion boundaries.
+Engine/browser/worker type checks and production builds pass. The bundled-worker
+smoke check now also loads and steps the curved case through its actual message
+transport. The local preview responded HTTP 200 and the curved CLI completes.
+Native browser verification was stopped by Computer Use because it could not
+determine the current browser URL confidently enough to enforce policy. No further
+UI automation was attempted; visual verification of the new curved scene and
+scenario selector remains pending.
+
+## Physical runway ownership and scoped crossing
+
+The new `SYNTHETIC-RUNWAY-CROSSING-01` case begins one aircraft at a hold point
+outside a fictional level rectangular runway. The runway's reciprocal `DEMO-01`
+and `DEMO-19` directions share `DEMO-RWY-PROTECTED`; they cannot independently grant
+conflicting claims. A scripted `RUNWAY-OP` booking begins at tick 1 and remains
+active past its estimated tick-51 end until explicit release at tick 200.
+It is a protected resource booking, not an animated arrival or departure.
+
+At tick 10, the aircraft receives ground taxi permission and requests crossing.
+It stays in `HOLD_SHORT` with `RUNWAY_CROSSING` as its wait reason. After booking
+release at tick 200, the atomic resource grant covers both runway and crossing
+zones. Runway authority then issues `RUNWAY_CROSS`, scoped to `DEMO-RWY` and
+`CROSS-ENTRY`, and movement starts. Taxi permission, crossing intent, crossing
+clearance, and reservations remain separate records/concerns.
+
+Nose entry is logged at tick 274, while the aircraft center is still outside the
+strip. `RUNWAY_VACATED` is logged at tick 355 only after its full modeled length
+has crossed the far boundary. Reservations remain held conservatively until the
+aircraft stops at its destination at tick 416. Both permissions become completed
+and all allocations are released. The entire debug case lasts 600 ticks.
+
+New engine interfaces:
+
+- Optional `runways` reference configuration with physical strips, reciprocal
+  directions, and named crossing definitions.
+- `scheduleRunwayReservation(tick, request)` maps a runway direction to a retained
+  physical resource booking. `scheduleResourceRelease(tick, request.id)` releases
+  it. A booking does not authorize runway entry, landing, or takeoff.
+- `scheduleRunwayCrossing(tick, { id, aircraftId, physicalRunwayId, entryNodeId,
+validForTicks })` queues a scoped request. Its permission window begins at the
+  requested tick, must cover the full movement before grant, and expires if not
+  used. A new request is needed after expiry; request IDs cannot be reused.
+- A `TaxiJourney.crossingId` explicitly binds its route to one crossing definition.
+  Routes with runway nodes/zones still fail closed without matching configuration.
+
+The crossing controller validates reciprocal threshold/heading mappings, unique
+physical protection resources, hold/entry/exit references, crossing conflict links,
+and declared crossing edges. Only straight, perpendicular, level crossing journeys
+are accepted in this slice, preserving the interpretation of nose/tail boundary
+events. Bare taxi routes or generic reservations cannot grant crossing authority.
+The runtime checks action, aircraft, issuer, physical runway, entry scope, and
+validity on every movement tick. Failed/missing/expired requests keep the aircraft
+stopped. Mid-route revocation and contingency behavior are still unimplemented.
+General runway protection polygons, approach sequencing, landing, lineup, takeoff,
+wake/separation policy, and real-world airport data are also outside this slice.
+
+The browser's third scenario shows a procedural runway, approximate painted hold
+marker, and live runway protection. Aircraft inspection distinguishes taxi and
+crossing permissions. Resources identify the physical strip, crossing claim,
+and scripted booking; the timeline includes crossing request, clearance, entry,
+and full-length vacating. `npm run demo:runway` provides the headless equivalent.
+The original straight and curved taxi cases remain available and retain their
+previous behavior.
+
+Validation: all 143 tests pass, covering reciprocal contention, retained booking
+overrun, blocked crossing, separate permission requirements, scope/expiry/action
+checks, malformed topology/geometry rejection, no partial crossing claims,
+nose/tail boundary events, final release, and deterministic replay at 1×/2×/5×/10×
+with reordered source data. The production worker smoke check also loads and steps
+this case through message transport. Browser visual verification of the new runway
+case remains pending; earlier browser automation ended on a URL-policy confidence
+failure, and no further UI actions were attempted for this slice.
+
+## Interactive crossing requests
+
+`SYNTHETIC-MANUAL-CROSSING-01` adds a fourth, 120-second debug case. It keeps the
+scripted ground permission at tick 10 and runway booking release at tick 200, but
+does not schedule an automatic crossing request. The aircraft remains stopped
+until the user requests crossing through the Aircraft panel.
+
+`REQUEST_CROSSING { aircraftId }` is validated in the worker's debug session.
+The session derives physical runway and entry scope from the selected aircraft's
+configured journey; the UI cannot supply arbitrary permission or resource fields.
+Accepted requests are scheduled for the next integer tick, use a 600-tick validity
+window, and enter the same runway coordinator/atomic arbiter flow as scripted
+requests. Clicking while paused neither advances time nor issues a clearance.
+Duplicate requests, unknown aircraft, requests in scripted scenarios, already
+moving/completed crossings, and requests too late to finish within the debug
+duration are rejected. Reset and scenario changes clear queued requests and
+restore deterministic request numbering.
+
+`DebugSnapshot.crossingRequests` contains detached scheduled/pending requests with
+their nominated runway, entry, request tick, and expiry tick. The inspector uses
+this authoritative queue to disable repeated requests and show current status,
+including a reminder to run or step while paused. Issued crossing authority still
+appears separately in the clearance records. The three original scripted cases
+keep their previous behavior. Repeatability of interactive runs requires the same
+commands at the same simulation ticks; seed alone cannot reproduce user actions.
+Saving/replaying an interactive command stream is not yet implemented.
+
+Validation: all 157 tests pass, including manual holds without a request, queued
+requests while paused, duplicate-click rejection, explicit scope, grant after
+release, requests after release, invalid inputs, insufficient remaining time,
+reset isolation, detached queue snapshots, and identical tick-stamped command
+replay at all rates. Type checks, formatting, engine/web builds, and the production
+worker smoke check pass. The smoke check now exercises all four scenario loads,
+manual request/duplicate handling, pending status, and queue reset using the actual
+bundled worker. Browser click-through verification remains pending; no UI automation
+was attempted after the earlier URL-confidence policy interruption.
+
+## Isolated arrival, landing, and runway exit
+
+The fifth debug case, `SYNTHETIC-ARRIVAL-01`, flies a synthetic narrowbody from
+about 172m ENU altitude onto a 3,000m × 45m synthetic runway, rolls out, follows a
+60m-radius exit curve, and stops beyond the protected strip. Select **Arrival / landing / runway
+exit** in View, or run `npm run demo:arrival`. It is an initial arrival slice, not
+the completed arrival-to-stand milestone.
+
+`ArrivalController` joins the engine's existing atomic resource batch. It requests
+retained physical-runway protection before final approach. `RunwayCoordinator`
+issues `LAND` only against an active retained grant and an airborne approach state;
+the aircraft checks the landing action, physical resource, assigned direction,
+issuer, validity window, and live reservation throughout movement. The controller
+uses guarded approach/final/flare/rollout/exit/taxi-in transitions. Longitudinal
+braking is analytic and the exit path uses the existing tangent-continuous line/arc
+guidance. It validates rollout distance, curve capability, stopping distance,
+clear exit destination, and explicit modeled performance values.
+
+Timing in the supplied fixture: final/landing permission at tick 1, flare at 446,
+touchdown at 466, runway exit at 912, full footprint clear at 1079, and final stop
+at 1318. A bounding circle covering aircraft length and span must clear the runway
+width before `RUNWAY_VACATED` is emitted. Protection remains held conservatively
+until the final stop, with competing reciprocal bookings granted no earlier than
+the following tick. Landing permission is then completed and reservations released.
+The aircraft finishes in `TAXI_IN` at zero speed with `ROUTE_UNAVAILABLE`, awaiting
+the unimplemented stand-route handoff. Its exit maneuver is part of the modeled
+landing operation; no further taxi motion occurs without a future ground handoff.
+
+The arrival speed now comes directly from the aircraft type's modeled approach
+speed, removing the previous independent 20 m/s override. The illustrative profile
+uses 140 kt (72.02 m/s), 39.5m length, 35.8m span, 1.5 m/s² rollout braking, and
+5 m/s (9.7 kt) exit speed. Rollout is about 1,720.7m after a touchdown point 350m
+past the threshold. Ground turning and stopping limits remain enforced. The
+fixture runs for 180 simulated seconds, and exit geometry is derived from the
+performance profile rather than fixed coordinates from the old slow fixture.
+
+140 kt was selected as a representative scale within the FAA's Category C speed
+band, not from a specific aircraft's VREF or landing-distance table. The
+[FAA AIM approach-category discussion](https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap5_section_4.html)
+defines that band as 121 kt or more and less than 141 kt. This model has no
+atmospheric IAS/TAS conversion; its zero-wind horizontal airspeed equals ground
+speed. No manufacturer performance or certification claim is implied.
+
+If the initial grant is denied, the aircraft retains approach speed, climbs at
+6 m/s straight for 20 seconds, then follows a separate analytic climbing
+half-circle at 20 degrees of bank and exits at tick 834. The turn radius is
+derived from speed and bank via `v² / (g tan(bank))`, about 1,453m here, replacing
+the old fixed 120m turn. Initial standoff must accommodate the straight segment,
+turn radius, and aircraft footprint. The fixture keeps this path outside the
+runway rectangle and does not reset aircraft position. Test it with
+`npm run demo:arrival -- --blocked`. There is no later retry/resequencing or
+mid-final revocation model yet. The blocked branch is a CLI/test variation, not
+a separate selectable browser scenario.
+
+This is an isolated geometry/performance demonstration. It does not model
+real aircraft aerodynamics, stall envelopes, ILS/STAR procedures, wake separation,
+wind, full airspace traffic, or real-world runway performance. Approach height uses
+a constant three-degree descent followed by a two-second quadratic flare continuous
+in height and vertical speed, reaching zero vertical speed at touchdown. Ground
+track uses the aircraft type's constant approach speed. Go-around climb and bank
+are commanded directly; thrust response, pitch dynamics, and bank-entry transients
+are not modeled. Simultaneous surface journeys are rejected until exit-zone
+coordination is implemented. Surface traffic integration, general swept-volume
+checks, stand allocation, and an arrival-to-stand acceptance test remain pending.
+
+The browser overview camera and terrain now accommodate the full approach/runway
+extent, and the aircraft mesh scales to the configured airframe length and span.
+Horizontal speed displays use knots, while the engine retains SI units. Phase labels support flight
+states, inspection distinguishes landing from taxi permission, vertical speed and
+ENU altitude are shown, and the exit route is labelled as planned while airborne.
+Tests cover normal completion, full runway protection, landing scope/expiry/action,
+competing reciprocal bookings, blocked go-around without touchdown, position/speed
+bounds, the three-degree descent and flare, bank-derived go-around turns, invalid
+plans, session reset, and identical replay at all rates for both branches. All 182
+tests, type checks, formatting, builds, and the actual bundled-worker smoke check
+pass. The worker smoke check loads and steps all five scenarios. New arrival visuals
+remain pending browser verification after the prior UI automation limitation.
+
+## Follow camera and visual motion correction
+
+The previous follow camera eased toward independently snapping aircraft poses and
+disabled orbit controls while following. This made the aircraft jump relative to
+the camera at each worker snapshot and prevented rotation. The renderer now keeps
+a bounded snapshot buffer and interpolates known poses with a 120ms display delay.
+Aircraft meshes and the follow camera consume the exact same pose sample each
+render frame. Camera tracking translates the camera and orbit target together,
+preserving the user's rotation and zoom instead of repeatedly imposing a fixed
+camera offset. Drag and wheel controls remain enabled; panning is disabled while
+following so the orbit stays centered on the selected aircraft.
+
+The buffer never extrapolates past a received pose. Pause, step, reset, scenario,
+and speed changes show the authoritative pose immediately and clear the visual
+history. Data panels and engine events remain authoritative and have no display
+delay; interpolation does not advance or modify simulation state.
+
+Regression checks exercise received-pose bounds, heading wrap, delayed packets,
+control/reset transitions, actual Three.js orbit rotation/zoom, and centered
+projection against real worker-session pumps at all four playback rates. The suite
+now contains 190 tests. Browser interaction was stopped by automatic approval
+review because it could not determine Chrome's current URL with enough confidence
+to enforce policy, so visual verification remains pending.
+
 ## Next implementation slice
 
-Complete mobile and remaining control QA. Then continue with flight/runway guards
-and curved surface guidance toward the first
-arrival-to-stand vertical slice. Acquire and validate dated SEA geometry separately
-before labeling any route authentic.
+Complete scenario/mobile and remaining control QA. The next operational slice is
+a synthetic turnaround and departure from the occupied stand, including pushback
+protection. Acquire and validate dated SEA geometry separately before labeling any
+route authentic. Multi-aircraft arrival sequencing remains separate work.
+
+## Synthetic arrival to stand
+
+A sixth scenario, **Arrival to stand** (`SYNTHETIC-ARRIVAL-STAND-01`), extends the
+existing 140 kt arrival through a stopped ground handoff, taxi-in, a stopped ramp
+handoff, stand lead-in, and parking. The fifth arrival/runway-exit case remains
+available unchanged. Run `npm run demo:stand`, or select the sixth case in View.
+The scenario horizon is 3,600 ticks (six simulated minutes).
+
+`ArrivalGroundController` adopts the existing aircraft only after it stops clear
+of the runway with no active landing permissions or runway claims. It uses the
+existing taxi graph, tangent-continuous line/arc paths, acceleration/braking
+profiles, and shared atomic resource batch. Ground taxi requires a scoped
+`GROUND / TAXI` clearance. The aircraft stops at its `RAMP_BOUNDARY` before
+receiving a distinct `RAMP / RAMP_MOVE` clearance for the stand lead-in. The ramp
+leg is capped at 2 m/s (3.9 kt). Every moving tick checks the action, issuer,
+aircraft, route, destination, validity window, assigned stand, and retained claims.
+
+The ground and ramp paths must remain entirely to the side of every configured
+runway with full bounding-footprint clearance. This conservative half-plane check
+can reject otherwise safe routes around runway ends; arbitrary runway-crossing
+taxi-in plans are not supported. Construction also checks connected handoff
+positions/headings, stand wingspan fit, final parking heading, resource kinds,
+controller domains, and turning limits.
+
+The taxi lane, ramp lane, and stand clearance zone are acquired together. If any
+is busy, the aircraft remains stopped beyond the runway with no partial claims
+and retries at each tick. A busy stand reports `STAND_UNAVAILABLE`; a blocked lane
+reports `TAXI_SEGMENT_BUSY`. Runway protection has already been released, so another
+runway operation can proceed while the arrival waits. This slice conservatively
+keeps both movement lanes protected until parking.
+
+Normal timing: ground handoff at tick 1319, taxi permission/start at 1349, stopped
+ramp handoff at 1862, ramp permission/start at 1892, and parking at 2410. The final
+aircraft is `AT_STAND / PARKED`, stopped and aligned at DEMO-A1. Both controller
+clearances are completed and the active route is cleared. `releaseResources`
+validates a selected release before mutation so that movement lanes can be freed
+while the stand remains explicitly reserved beyond its estimated end. An occupied
+stand is not released by a timer.
+
+`npm run demo:stand -- --stand-busy` holds the stand until tick 1800; the arrival
+then completes at tick 2861. The scripted occupier is a logical booking, not an
+animated second aircraft. The normal browser case starts with a free stand. The
+runway-denied go-around still exits without issuing ground/ramp permissions or
+claiming a stand.
+
+The browser adds a synthetic apron, marked stand, terminal block, ramp boundary,
+assignment/permission fields, and independent runway/stand occupancy displays.
+The full suite has 227 tests, including permission tampering, busy stand/lane
+retry, no teleporting, heading/position validation, stand retention, lane reuse,
+reset isolation, and replay at all rates. The bundled-worker check completes the
+sixth scenario through parking and verifies reset. Browser visual checks for these
+additions remain pending; prior Computer Use attempts were blocked by URL-confidence
+policy enforcement. No further browser interaction was attempted in this slice.
+
+This is one isolated arrival and one fixed synthetic stand. Stand selection among
+multiple gates, nearby moving surface traffic, pushback, service/turnaround timing,
+and real KSEA geometry are not implemented by this slice.
+
+## Synthetic turnaround and pushback slice
+
+The seventh browser case, **Arrival / turnaround / pushback**, extends the existing
+arrival-to-stand controller without changing the six earlier fixtures. It runs a
+validated, acyclic task dependency graph with stable task/event ordering. Independent
+tasks overlap; boarding waits for passenger unloading, cabin cleaning, fuel servicing,
+and catering. Every task is required. Durations are intentionally compressed fictional
+values; service fleets and shared tug availability are not modeled.
+
+After readiness and a ramp handoff delay, the controller atomically requests the
+pushback corridor and affected taxi/ramp lanes. The occupied stand retains its prior
+reservation. Denial leaves the aircraft parked with `PUSHBACK_BLOCKED`, issues no
+pushback permission, and retries without partial claims. `--corridor-busy` in
+`npm run demo:turnaround` schedules a logical blocker after parking; release at
+450.0s allows pushback to complete at 556.7s.
+
+Pushback requires a separate scoped `PUSHBACK` clearance from ramp control. A
+stand-specific template reverses along straight segments and a 60m-radius arc;
+aircraft heading stays opposite path travel. Speed, acceleration, braking and turn
+limits are validated. The full aircraft envelope must stay outside runway protection
+and finish outside the synthetic stand clearance circle. Tug connection checks and
+disconnection use explicit delays. A small tug mesh follows the nose while connected.
+
+Normal timing: park at tick 2410, services start at 2411, ready at 3011, pushback
+permission/tug connection at 3041, reverse motion starts at 3061, stopped at 4078,
+and tug disconnection/stand release at 4108. The final aircraft is `RAMP_OUT / SURFACE`,
+stopped at `PUSHBACK-END`, awaiting future taxi-out clearance. The stand is reusable;
+the occupied pushback corridor and both movement lanes remain explicitly reserved
+beyond their estimates until a future taxi-out handoff moves the aircraft clear.
+
+The Aircraft panel shows task progress, pushback permission and tug state. Resources
+shows stand and corridor ownership. The HUD now checks the physical runway resource
+specifically, so a stand/lane reservation no longer labels the runway as occupied.
+The suite passes 276 tests, including dependency validation, blocked corridor/lane
+holds, reverse pose continuity, clearance/claim guards, delayed prerequisites, stand
+reuse, retained endpoint protection, rate-independent replay, and reset isolation.
+The production-worker check compares full turnaround/pushback state against the
+headless engine and verifies reset.
+
+Desktop Chrome QA on 2026-11-29 succeeded after retrying Computer Use: reset, 10×
+playback, pause and fixed stepping, arrival ground/stand rendering, 0/7 → 6/7 → 7/7
+service progress, connected tug and reverse path, follow-camera orbit, stopped tug
+disconnection, stand release, retained corridor, and completion timeline were observed.
+The browser showed the final `RAMP_OUT` state at 410.8s with zero speed. A misleading
+reservation-history release label was corrected to “Retained pending taxi-out.”
+Mobile and remaining overlay/export/crossing interaction checks remain pending.
+
+This advances M3 through turnaround and pushback only. Taxi-out, runway lineup,
+takeoff/climb, full departure completion, nearby moving traffic, and real KSEA
+geometry remain unimplemented.

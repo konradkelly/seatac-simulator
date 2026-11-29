@@ -72,6 +72,15 @@ Seeded RNG ──────────┘                   └─> Ordered d
 
 **Important:** A runway _direction_ schedules operations on a shared physical runway resource. Two opposite runway ends cannot independently grant contradictory occupancy.
 
+The synthetic crossing slice implements this mapping in `RunwayCoordinator`.
+Runway-direction bookings retain the shared physical resource until explicit
+release. A crossing route names one crossing definition, starts at its nominated
+hold, and claims both crossing and physical-runway zones atomically. Only then
+can runway authority issue `RUNWAY_CROSS`, scoped to one physical strip and entry
+node. The initial implementation accepts straight perpendicular crossings of a
+level rectangular strip. Its entry/exit nodes lie on the modeled strip boundaries;
+real-world protected-area geometry and aviation data validation remain pending.
+
 ## 5. Clearance vs reservation vs route
 
 These are deliberately different objects:
@@ -96,6 +105,11 @@ No clearance may be inferred from the existence of the planned route. No protect
 
 - Graph nodes represent **physical intersection/hold/stand positions**; polyline vertices used purely for curvature need not all be routing nodes.
 - Edges are directed and carry geometry, access constraints, speed limits and `conflictZoneIds`.
+- Implemented synthetic guidance supports level straight edges and explicit `CIRCULAR_ARC`
+  edges, with a center in ENU metres and clockwise/counterclockwise direction.
+  For arcs, `lengthM` is analytic arc length; sampled centerline chords are visualization
+  samples. Endpoints, radius, sample direction, and tangent continuity are validated.
+  Bare polyline corners are rejected rather than rounded implicitly.
 - Aircraft footprint and swept turn envelope must fit the route's usable width/turn envelope.
 - Use A* with a baseline cost of expected travel time + turn penalties + optional bounded congestion penalty. Heuristic must remain admissible if optimality is required; otherwise document weighted A* tradeoff.
 - Holding positions must split graph edges where entry into a controlled zone requires explicit authorization.

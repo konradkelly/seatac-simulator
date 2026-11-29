@@ -10,6 +10,14 @@ import { ResourceArbiter, compareRequests, compareIds } from './resources.js';
 import type { ResourceRequest } from './resources.js';
 import { SurfaceController } from './surface.js';
 import type { SurfaceScenario } from './surface.js';
+import { RunwayCoordinator } from './runway.js';
+import type { CrossingRequest, RunwayConfiguration } from './runway.js';
+import { ArrivalController } from './arrival.js';
+import type { ArrivalConfiguration } from './arrival.js';
+import { ArrivalGroundController } from './arrival-ground.js';
+import type { ArrivalGroundConfiguration } from './arrival-ground.js';
+import { TurnaroundPushbackController } from './turnaround-pushback.js';
+import type { TurnaroundPushbackConfiguration } from './turnaround-pushback.js';
 
 export interface EngineConfiguration {
   scenarioId: string;
@@ -17,6 +25,10 @@ export interface EngineConfiguration {
   seed: number;
   conflictZones?: readonly ConflictZone[];
   surface?: SurfaceScenario;
+  runways?: RunwayConfiguration;
+  arrival?: ArrivalConfiguration;
+  arrivalGround?: ArrivalGroundConfiguration;
+  turnaroundPushback?: TurnaroundPushbackConfiguration;
 }
 
 export interface QueuedResourceRequest {
@@ -27,6 +39,7 @@ export interface QueuedResourceRequest {
   priority?: number;
   /** Maximum wait; a grant may still occur on the deadline tick. Defaults to 300. */
   maxWaitTicks?: number;
+  retainUntilReleased?: boolean;
 }
 
 interface WaitingRequest {
@@ -56,6 +69,10 @@ export class SimulationEngine {
   private resourceReleases: { tick: number; requestId: string }[] = [];
   private readonly resourceRequestIds = new Set<string>();
   private readonly surface: SurfaceController | undefined;
+  private readonly runway: RunwayCoordinator | undefined;
+  private readonly arrival: ArrivalController | undefined;
+  private readonly arrivalGround: ArrivalGroundController | undefined;
+  private readonly turnaroundPushback: TurnaroundPushbackController | undefined;
 
   constructor(config: EngineConfiguration) {
     if (!config.scenarioId || !config.airportDatasetId) {
@@ -74,11 +91,59 @@ export class SimulationEngine {
       routes: {},
       events: [],
     };
+    this.runway = config.runways
+      ? new RunwayCoordinator(
+          config.runways,
+          config.conflictZones ?? [],
+          config.surface?.nodes ?? [],
+          config.surface?.edges ?? [],
+        )
+      : undefined;
     this.surface = config.surface
       ? new SurfaceController(
           config.surface,
           config.conflictZones ?? [],
           this.world,
+          this.runway,
+        )
+      : undefined;
+    if (config.arrival && !this.runway)
+      throw new Error('Arrival needs runway configuration');
+    if (config.arrival && config.surface?.journeys.length)
+      throw new Error(
+        'Arrival slice currently requires isolated surface traffic',
+      );
+    this.arrival = config.arrival
+      ? new ArrivalController(config.arrival, this.runway!, this.world)
+      : undefined;
+    if (
+      config.arrivalGround &&
+      (!config.arrival || !config.surface || !config.runways)
+    )
+      throw new Error(
+        'Arrival ground handoff needs an arrival, surface graph, and runways',
+      );
+    this.arrivalGround = config.arrivalGround
+      ? new ArrivalGroundController(
+          config.arrivalGround,
+          config.arrival!,
+          config.surface!,
+          config.conflictZones ?? [],
+          config.runways!.physicalRunways,
+        )
+      : undefined;
+    if (config.turnaroundPushback && !config.arrivalGround)
+      throw new Error(
+        'Turnaround/pushback requires an arrival-to-stand handoff',
+      );
+    this.turnaroundPushback = config.turnaroundPushback
+      ? new TurnaroundPushbackController(
+          config.turnaroundPushback,
+          config.arrival!,
+          config.arrivalGround!,
+          config.surface!,
+          config.conflictZones ?? [],
+          config.runways!.physicalRunways,
         )
       : undefined;
   }
@@ -112,8 +177,13 @@ export class SimulationEngine {
 
   /** Participant IDs do not imply a spawned aircraft, a clearance, or motion. */
   scheduleResourceRequest(tick: number, request: QueuedResourceRequest): void {
-    if (request.id.startsWith('surface:'))
-      throw new Error('The surface request namespace is reserved');
+    if (
+      request.id.startsWith('surface:') ||
+      request.id.startsWith('arrival:') ||
+      request.id.startsWith('arrival-ground:') ||
+      request.id.startsWith('pushback:')
+    )
+      throw new Error('The controller request namespace is reserved');
     assertTickCount(tick);
     if (tick <= this.tick)
       throw new RangeError('Resource request must be scheduled in the future');
@@ -163,6 +233,38 @@ export class SimulationEngine {
     this.surface.scheduleClearance(tick, aircraftId, validForTicks);
   }
 
+  /** A retained booking models protection only; it does not confer landing/takeoff permission. */
+  scheduleRunwayReservation(
+    tick: number,
+    request: Omit<
+      QueuedResourceRequest,
+      'resourceIds' | 'retainUntilReleased'
+    > & { runwayDirectionId: string },
+  ): void {
+    if (!this.runway) throw new Error('No runway configuration');
+    this.scheduleResourceRequest(tick, {
+      ...request,
+      resourceIds: [
+        this.runway.resourceForDirection(request.runwayDirectionId),
+      ],
+      retainUntilReleased: true,
+    });
+  }
+
+  scheduleRunwayCrossing(tick: number, request: CrossingRequest): void {
+    assertTickCount(tick);
+    if (tick <= this.tick)
+      throw new RangeError('Crossing request must be scheduled in the future');
+    if (!this.runway) throw new Error('No runway configuration');
+    this.runway.scheduleCrossing(tick, request, this.world);
+  }
+  getCrossingRequests() {
+    return this.runway?.getPendingRequests(this.world.tick) ?? [];
+  }
+  getTaxiDurationTicks(aircraftId: string) {
+    return this.surface?.getJourneyDurationTicks(aircraftId);
+  }
+
   /** Lower priority numbers run first; insertion order breaks ties. Tick 0 is initial state. */
   schedule(tick: number, event: EventInput, priority = 0): void {
     assertTickCount(tick);
@@ -200,7 +302,14 @@ export class SimulationEngine {
       this.world.tick += 1;
       this.processResources();
       this.surface?.move(this.world, this.arbiter, (event) => this.emit(event));
-      if (this.surface) this.syncReservations();
+      this.arrival?.move(this.world, this.arbiter, (event) => this.emit(event));
+      this.arrivalGround?.move(this.world, this.arbiter, (event) =>
+        this.emit(event),
+      );
+      this.turnaroundPushback?.move(this.world, this.arbiter, (event) =>
+        this.emit(event),
+      );
+      if (this.surface || this.arrival) this.syncReservations();
       while (this.pending[0] && this.pending[0].tick <= this.world.tick) {
         const scheduled = this.pending.shift()!;
         this.emit(scheduled.event);
@@ -219,6 +328,7 @@ export class SimulationEngine {
   }
 
   private processResources(): void {
+    this.runway?.prepare(this.world, (event) => this.emit(event));
     for (const reservation of this.arbiter.advanceTo(this.world.tick)) {
       this.emit({
         type: `RESERVATION_${reservation.status}`,
@@ -274,6 +384,7 @@ export class SimulationEngine {
         requestedTick: waiting.requestedTick,
         startsTick: this.world.tick,
         endsTick: this.world.tick + request.durationTicks,
+        ...(request.retainUntilReleased ? { retainUntilReleased: true } : {}),
       });
     }
     const eligible = requests.sort(compareRequests).filter((request) => {
@@ -297,7 +408,32 @@ export class SimulationEngine {
     for (const decision of this.arbiter.reserveBatch([
       ...eligible,
       ...surfaceRequests,
+      ...(this.arrival?.prepare(this.world) ?? []),
+      ...(this.arrivalGround?.prepare(this.world, (event) =>
+        this.emit(event),
+      ) ?? []),
+      ...(this.turnaroundPushback?.prepare(this.world, (event) =>
+        this.emit(event),
+      ) ?? []),
     ])) {
+      if (this.turnaroundPushback?.ownsRequest(decision.requestId)) {
+        this.syncReservations();
+        this.turnaroundPushback.accept(this.world, decision, (event) =>
+          this.emit(event),
+        );
+        continue;
+      }
+      if (this.arrivalGround?.ownsRequest(decision.requestId)) {
+        this.syncReservations();
+        this.arrivalGround.accept(this.world, decision, (event) =>
+          this.emit(event),
+        );
+        continue;
+      }
+      if (this.arrival?.ownsRequest(decision.requestId)) {
+        this.arrival.accept(this.world, decision, (event) => this.emit(event));
+        continue;
+      }
       if (this.surface?.ownsRequest(decision.requestId)) {
         this.surface.acceptDecision(this.world, decision, (event) =>
           this.emit(event),

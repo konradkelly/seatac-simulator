@@ -77,6 +77,8 @@ export interface TaxiEdge {
   fromNodeId: Id;
   toNodeId: Id;
   centerline: readonly EnuPointM[];
+  /** Optional analytic arc; lengthM is arc length, not the sampled chord sum. */
+  curve?: { kind: 'CIRCULAR_ARC'; center: EnuPointM; clockwise: boolean };
   lengthM: number;
   maxGroundSpeedMps: number;
   maxWingspanM?: number;
@@ -131,6 +133,8 @@ export interface AircraftType {
   taxiSpeedLimitMps: number;
   maxTaxiAccelerationMps2: number;
   maxGroundBrakingMps2: number;
+  /** Scenario approximation, required for curved taxi routes. */
+  maxTaxiLateralAccelerationMps2?: number;
   modeledApproachSpeedMps: number;
   modeledLiftoffSpeedMps: number;
   modeledInitialClimbMps: number;
@@ -195,6 +199,22 @@ export interface AircraftInstance {
   activeClearanceIds: Id[];
   activeReservationIds: Id[];
   waitReason: WaitReason;
+  turnaroundTasks?: TurnaroundTaskState[];
+  pushbackStatus?: 'WAITING' | 'ATTACHED' | 'DISCONNECTING' | 'COMPLETE';
+}
+
+/** Fictional service timing; all configured tasks are required for readiness. */
+export interface TurnaroundTaskDefinition {
+  id: Id;
+  label: string;
+  durationTicks: SimulationTick;
+  dependsOn: readonly Id[];
+}
+
+export interface TurnaroundTaskState extends TurnaroundTaskDefinition {
+  status: 'PENDING' | 'ACTIVE' | 'COMPLETED';
+  startedTick?: SimulationTick;
+  completedTick?: SimulationTick;
 }
 
 export type ClearanceAction =
@@ -212,6 +232,8 @@ export interface Clearance {
   issuedBy: 'RUNWAY' | 'GROUND' | 'RAMP';
   action: ClearanceAction;
   resourceId: Id;
+  /** Landing permission also binds the nominated direction of the physical runway. */
+  runwayDirectionId?: Id;
   locationNodeId?: Id;
   issuedTick: SimulationTick;
   expiresTick: SimulationTick;

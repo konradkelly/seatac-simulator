@@ -1,15 +1,26 @@
 import {
   SimulationEngine,
-  createSyntheticSurfaceConfig,
+  getDebugScenario,
+  scheduleRunwayCrossingDemo,
 } from '../packages/simulation/src/index.js';
+import { mpsToKnots } from '../packages/shared/src/units.js';
 
-const engine = new SimulationEngine(createSyntheticSurfaceConfig());
+const scenario = getDebugScenario(
+  process.argv.includes('--runway')
+    ? 'SYNTHETIC-RUNWAY-CROSSING-01'
+    : process.argv.includes('--curved')
+      ? 'SYNTHETIC-CURVED-TAXI-01'
+      : 'SYNTHETIC-TAXI-01',
+);
+const engine = new SimulationEngine(scenario.config);
 // A route and reservation cannot substitute for clearance from ground control.
-engine.scheduleTaxiClearance(10, 'SIM101', 2000);
-engine.scheduleTaxiClearance(10, 'SIM202', 2000);
-engine.stepTicks(600);
+if (scenario.config.runways) scheduleRunwayCrossingDemo(engine);
+else
+  for (const journey of scenario.config.surface!.journeys)
+    engine.scheduleTaxiClearance(10, journey.aircraftId, 2000);
+engine.stepTicks(scenario.durationTicks);
 console.log(
-  'Synthetic taxi intersection demo. Simplified straight-line motion; no real SEA geometry.',
+  `${scenario.title}. Synthetic geometry and modeled taxi performance; no real SEA geometry.`,
 );
 for (const event of engine.getState().events)
   console.log(
@@ -17,5 +28,5 @@ for (const event of engine.getState().events)
   );
 for (const aircraft of Object.values(engine.getState().aircraft))
   console.log(
-    `${aircraft.callsign}: ${aircraft.phase}, ${aircraft.groundSpeedMps.toFixed(1)} m/s, ENU ${JSON.stringify(aircraft.pose.position)}, waiting for ${aircraft.waitReason}`,
+    `${aircraft.callsign}: ${aircraft.phase}, ${mpsToKnots(aircraft.groundSpeedMps).toFixed(1)} kt, ENU ${JSON.stringify(aircraft.pose.position)}, waiting for ${aircraft.waitReason}`,
   );

@@ -28,6 +28,31 @@ const request = (
 });
 
 describe('atomic resource arbiter', () => {
+  it('partially releases a bundle atomically while retaining the remaining occupancy claim', () => {
+    const arbiter = new ResourceArbiter(zones);
+    arbiter.reserveBatch([
+      request('owner', ['RUNWAY', 'TAXI'], { retainUntilReleased: true }),
+    ]);
+    const before = arbiter.getReservations();
+    expect(() =>
+      arbiter.releaseResources('owner', ['TAXI', 'MISSING']),
+    ).toThrow();
+    expect(arbiter.getReservations()).toEqual(before);
+    expect(() => arbiter.releaseResources('owner', ['TAXI', 'TAXI'])).toThrow();
+    expect(
+      arbiter
+        .releaseResources('owner', ['TAXI'])
+        .map((item) => item.resourceId),
+    ).toEqual(['TAXI']);
+    expect(
+      arbiter
+        .reserveBatch([request('lane', ['TAXI']), request('stand', ['RUNWAY'])])
+        .map((item) => item.granted),
+    ).toEqual([true, false]);
+    expect(
+      arbiter.releaseRequest('owner').map((item) => item.resourceId),
+    ).toEqual(['RUNWAY']);
+  });
   it('arbitrates by priority, age, aircraft ID, and request ID independent of submission order', () => {
     const inputs = [
       request('last', ['RUNWAY'], { aircraftId: 'A', requestedTick: 1 }),

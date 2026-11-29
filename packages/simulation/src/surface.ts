@@ -12,9 +12,11 @@ import type {
 import type { ResourceDecision, ResourceRequest } from './resources.js';
 import { ResourceArbiter, compareIds } from './resources.js';
 import { assertTickCount } from './clock.js';
-import { TaxiGraph, distance } from './taxi-graph.js';
+import { TaxiGraph } from './taxi-graph.js';
+import { TaxiPath } from './taxi-path.js';
 import { createTaxiMotionProfile, sampleTaxiMotion } from './taxi-motion.js';
 import type { TaxiMotionProfile } from './taxi-motion.js';
+import type { RunwayCoordinator } from './runway.js';
 
 type Emit = (event: Omit<DomainEvent, 'id' | 'tick' | 'sequence'>) => void;
 export interface TaxiJourney {
@@ -23,6 +25,7 @@ export interface TaxiJourney {
   aircraftTypeId: string;
   fromNodeId: string;
   toNodeId: string;
+  crossingId?: string;
 }
 export interface SurfaceScenario {
   /** This implementation only accepts explicitly synthetic geometry. */
@@ -35,9 +38,20 @@ export interface SurfaceScenario {
 interface JourneyState {
   edges?: TaxiEdge[];
   profile?: TaxiMotionProfile;
+  path?: TaxiPath;
   resourceIds: string[];
   startedTick?: number;
   finished: boolean;
+  crossing?: {
+    id: string;
+    physicalRunwayId: string;
+    entryNodeId: string;
+    entryDistanceM: number;
+    exitDistanceM: number;
+    halfLengthM: number;
+    entered: boolean;
+    vacated: boolean;
+  };
 }
 
 /** Only the implemented surface transitions are accepted; other lifecycle phases remain pending. */
@@ -67,7 +81,7 @@ export function transitionSurfacePhase(
   throw new Error(`Unguarded surface transition: ${aircraft.phase} -> ${next}`);
 }
 
-/** Conservative whole-route reservation. No turns, ramp moves, runway entry, or mid-route revocation yet. */
+/** Conservative whole-route protection; runway crossing requires a separate scoped authority. */
 export class SurfaceController {
   private readonly journeys = new Map<string, JourneyState>();
   private clearances: {
@@ -80,6 +94,7 @@ export class SurfaceController {
     scenario: SurfaceScenario,
     zones: readonly ConflictZone[],
     world: WorldState,
+    private readonly runway?: RunwayCoordinator,
   ) {
     if (scenario.geometryStatus !== 'SYNTHETIC')
       throw new Error('Only synthetic surface geometry is supported');
@@ -99,6 +114,12 @@ export class SurfaceController {
         ].every((value) => Number.isFinite(value) && value > 0)
       )
         throw new Error('Invalid aircraft type');
+      if (
+        type.maxTaxiLateralAccelerationMps2 !== undefined &&
+        (!Number.isFinite(type.maxTaxiLateralAccelerationMps2) ||
+          type.maxTaxiLateralAccelerationMps2 <= 0)
+      )
+        throw new Error('Invalid lateral acceleration limit');
       types.set(type.typeId, type);
     }
     const zoneKinds = new Map(zones.map((zone) => [zone.id, zone.kind]));
@@ -126,14 +147,61 @@ export class SurfaceController {
         resourceIds: [],
         finished: false,
       };
+      if (journey.crossingId && !runway)
+        throw new Error('Runway crossing needs a runway coordinator');
+      const crossing = journey.crossingId
+        ? runway!.getCrossing(journey.crossingId)
+        : undefined;
       let heading = 0;
       if (edges) {
-        const length = edges.reduce((sum, edge) => sum + edge.lengthM, 0);
+        if (crossing) {
+          const first = edges.findIndex(
+            (edge) => edge.id === crossing.edgeIds[0],
+          );
+          if (
+            journey.fromNodeId !== crossing.holdNodeId ||
+            first < 0 ||
+            crossing.edgeIds.some(
+              (id, index) => edges[first + index]?.id !== id,
+            )
+          )
+            throw new Error(
+              'Crossing route must start at its nominated hold and follow its scoped crossing edges',
+            );
+          const entryDistanceM = edges
+            .slice(0, first)
+            .reduce((sum, edge) => sum + edge.lengthM, 0);
+          state.crossing = {
+            id: crossing.id,
+            physicalRunwayId: crossing.physicalRunwayId,
+            entryNodeId: crossing.entryNodeId,
+            entryDistanceM,
+            exitDistanceM:
+              entryDistanceM +
+              edges
+                .slice(first, first + crossing.edgeIds.length)
+                .reduce((sum, edge) => sum + edge.lengthM, 0),
+            halfLengthM: type.lengthM / 2,
+            entered: false,
+            vacated: false,
+          };
+        }
+        const path = new TaxiPath(edges);
+        if (crossing && Number.isFinite(path.minimumRadiusM))
+          throw new Error(
+            'Crossing journeys currently require a straight perpendicular path',
+          );
+        const length = path.lengthM;
+        if (path.minimumRadiusM < type.minGroundTurnRadiusM)
+          throw new Error('Taxi path exceeds aircraft turning capability');
         if (
-          Math.abs(distance(origin, destination.position) - length) > 1e-6 ||
-          Math.abs(origin.upM - destination.position.upM) > 1e-6
+          Number.isFinite(path.minimumRadiusM) &&
+          type.maxTaxiLateralAccelerationMps2 === undefined
         )
-          throw new Error('Only straight, level taxi routes are supported');
+          throw new Error(
+            'Curved routes need an explicit modeled lateral acceleration limit',
+          );
+        state.path = path;
         const protectedEdges = edges.filter(
           (edge) => edge.conflictZoneIds.length,
         );
@@ -143,16 +211,25 @@ export class SurfaceController {
         for (const edge of edges) {
           if (
             edge.controlDomain !== 'GROUND' ||
-            graph.nodes.get(edge.fromNodeId)!.kind === 'RUNWAY_ENTRY' ||
-            graph.nodes.get(edge.toNodeId)!.kind === 'RUNWAY_ENTRY' ||
+            [edge.fromNodeId, edge.toNodeId].some(
+              (id) =>
+                graph.nodes.get(id)!.kind === 'RUNWAY_ENTRY' &&
+                (!crossing ||
+                  (id !== crossing.entryNodeId && id !== crossing.exitNodeId)),
+            ) ||
             edge.conflictZoneIds.some(
               (id) =>
                 zoneKinds.get(id) !== 'TAXILANE' &&
-                zoneKinds.get(id) !== 'TAXI_INTERSECTION',
+                zoneKinds.get(id) !== 'TAXI_INTERSECTION' &&
+                !(
+                  crossing?.edgeIds.includes(edge.id) &&
+                  (id === crossing.runwayResourceId ||
+                    id === crossing.conflictZoneId)
+                ),
             )
           )
             throw new Error(
-              'Runway and ramp movement is not supported by the taxi controller',
+              'Runway movement requires a declared crossing; ramp movement is unsupported',
             );
           if (
             edge.conflictZoneIds.length &&
@@ -172,15 +249,17 @@ export class SurfaceController {
           length,
           Math.min(
             type.taxiSpeedLimitMps,
+            Number.isFinite(path.minimumRadiusM)
+              ? Math.sqrt(
+                  type.maxTaxiLateralAccelerationMps2! * path.minimumRadiusM,
+                )
+              : Infinity,
             ...edges.map((edge) => edge.maxGroundSpeedMps),
           ),
           type.maxTaxiAccelerationMps2,
           type.maxGroundBrakingMps2,
         );
-        heading = Math.atan2(
-          destination.position.eastM - origin.eastM,
-          destination.position.northM - origin.northM,
-        );
+        heading = path.sample(0).headingTrueRad;
         const routeId = `surface:route:${journey.aircraftId}`;
         world.routes[routeId] = {
           id: routeId,
@@ -226,6 +305,10 @@ export class SurfaceController {
     }
   }
 
+  getJourneyDurationTicks(aircraftId: string): number | undefined {
+    const profile = this.journeys.get(aircraftId)?.profile;
+    return profile ? Math.ceil(profile.durationSeconds / 0.1) : undefined;
+  }
   scheduleClearance(
     tick: number,
     aircraftId: string,
@@ -319,11 +402,26 @@ export class SurfaceController {
         this.wait(aircraft, 'CLEARANCE_REQUIRED', emit);
         continue;
       }
+      const crossingRequest = state.crossing
+        ? this.runway!.eligible(
+            id,
+            state.crossing.id,
+            world.tick,
+            durationTicks,
+          )
+        : undefined;
+      if (state.crossing && !crossingRequest) {
+        this.wait(aircraft, 'RUNWAY_CROSSING', emit);
+        continue;
+      }
       requests.push({
         id: `surface:move:${id}`,
         aircraftId: id,
         resourceIds: state.resourceIds,
-        requestedTick: clearance.issuedTick,
+        requestedTick: Math.max(
+          clearance.issuedTick,
+          crossingRequest?.requestedTick ?? 0,
+        ),
         startsTick: world.tick,
         endsTick: world.tick + durationTicks,
         priority: 0,
@@ -342,33 +440,16 @@ export class SurfaceController {
     const state = this.journeys.get(id)!;
     const aircraft = world.aircraft[id]!;
     if (!decision.granted) {
-      this.wait(aircraft, 'TAXI_SEGMENT_BUSY', emit);
+      this.wait(
+        aircraft,
+        state.crossing ? 'RUNWAY_CROSSING' : 'TAXI_SEGMENT_BUSY',
+        emit,
+      );
       return;
     }
     aircraft.activeReservationIds = decision.reservations.map(
       (reservation) => reservation.id,
     );
-    const clearance = world.clearances[aircraft.activeClearanceIds[0] ?? ''];
-    transitionSurfacePhase(aircraft, 'TAXI_OUT', world.tick, {
-      clearance:
-        clearance?.status === 'ACTIVE' &&
-        clearance.action === 'TAXI' &&
-        clearance.aircraftId === id &&
-        clearance.resourceId === aircraft.activeRouteId &&
-        clearance.expiresTick >=
-          world.tick + Math.ceil(state.profile!.durationSeconds / 0.1),
-      reservations: state.resourceIds.every((resourceId) =>
-        decision.reservations.some(
-          (reservation) =>
-            reservation.resourceId === resourceId &&
-            reservation.aircraftId === id &&
-            reservation.status === 'ACTIVE' &&
-            reservation.releasePolicy === 'EXPLICIT',
-        ),
-      ),
-    });
-    aircraft.waitReason = 'NONE';
-    state.startedTick = world.tick;
     for (const reservation of decision.reservations)
       emit({
         type: 'RESERVATION_GRANTED',
@@ -381,6 +462,38 @@ export class SurfaceController {
           endsTick: reservation.endsTick,
         },
       });
+    const clearance = world.clearances[aircraft.activeClearanceIds[0] ?? ''];
+    if (state.crossing)
+      this.runway!.authorize(
+        world,
+        aircraft,
+        state.crossing.id,
+        Math.ceil(state.profile!.durationSeconds / 0.1),
+        decision.reservations,
+        emit,
+      );
+    transitionSurfacePhase(aircraft, 'TAXI_OUT', world.tick, {
+      clearance:
+        clearance?.status === 'ACTIVE' &&
+        clearance.action === 'TAXI' &&
+        clearance.aircraftId === id &&
+        clearance.resourceId === aircraft.activeRouteId &&
+        clearance.expiresTick >=
+          world.tick + Math.ceil(state.profile!.durationSeconds / 0.1) &&
+        (!state.crossing ||
+          this.runway!.hasClearance(world, aircraft, state.crossing.id)),
+      reservations: state.resourceIds.every((resourceId) =>
+        decision.reservations.some(
+          (reservation) =>
+            reservation.resourceId === resourceId &&
+            reservation.aircraftId === id &&
+            reservation.status === 'ACTIVE' &&
+            reservation.releasePolicy === 'EXPLICIT',
+        ),
+      ),
+    });
+    aircraft.waitReason = 'NONE';
+    state.startedTick = world.tick;
     emit({
       type: 'TAXI_STARTED',
       aircraftId: id,
@@ -396,6 +509,13 @@ export class SurfaceController {
       const clearance = world.clearances[aircraft.activeClearanceIds[0]!]!;
       if (clearance.status !== 'ACTIVE' || clearance.expiresTick <= world.tick)
         throw new Error('Moving aircraft lacks taxi clearance');
+      if (
+        state.crossing &&
+        !this.runway!.hasClearance(world, aircraft, state.crossing.id)
+      )
+        throw new Error(
+          'Moving aircraft lacks scoped runway crossing permission',
+        );
       if (
         !state.resourceIds.every((resourceId) =>
           aircraft.activeReservationIds.some((reservationId) => {
@@ -414,27 +534,49 @@ export class SurfaceController {
         profile,
         (world.tick - state.startedTick + 1) * 0.1,
       );
-      const first = state.edges![0]!.centerline[0]!;
-      const last = state.edges!.at(-1)!.centerline.at(-1)!;
-      const fraction = motion.distanceM / profile.lengthM;
-      aircraft.pose.position = {
-        eastM: first.eastM + (last.eastM - first.eastM) * fraction,
-        northM: first.northM + (last.northM - first.northM) * fraction,
-        upM: first.upM,
-      };
+      const pathPose = state.path!.sample(motion.distanceM);
+      aircraft.pose.position = pathPose.position;
+      aircraft.pose.headingTrueRad = pathPose.headingTrueRad;
       aircraft.groundSpeedMps = motion.speedMps;
-      let edgeIndex = 0;
-      let edgeEnd = state.edges![0]!.lengthM;
-      while (motion.distanceM >= edgeEnd && edgeIndex < state.edges!.length - 1)
-        edgeEnd += state.edges![++edgeIndex]!.lengthM;
-      aircraft.activeRouteCursor = edgeIndex;
+      aircraft.activeRouteCursor = pathPose.edgeIndex;
+      if (state.crossing) {
+        const crossing = state.crossing;
+        if (
+          !crossing.entered &&
+          motion.distanceM >= crossing.entryDistanceM - crossing.halfLengthM
+        ) {
+          crossing.entered = true;
+          emit({
+            type: 'RUNWAY_ENTRY',
+            aircraftId: id,
+            resourceId: crossing.physicalRunwayId,
+            details: {
+              action: 'RUNWAY_CROSS',
+              entryNodeId: crossing.entryNodeId,
+            },
+          });
+        }
+        if (
+          !crossing.vacated &&
+          motion.distanceM > crossing.exitDistanceM + crossing.halfLengthM
+        ) {
+          crossing.vacated = true;
+          emit({
+            type: 'RUNWAY_VACATED',
+            aircraftId: id,
+            resourceId: crossing.physicalRunwayId,
+            reasonCode: 'FULL_LENGTH_CLEAR',
+          });
+        }
+      }
       if (motion.distanceM < profile.lengthM) continue;
       transitionSurfacePhase(aircraft, 'HOLD_SHORT', world.tick, {
         clearance: true,
         reservations: true,
       });
       aircraft.waitReason = 'RUNWAY_SLOT';
-      clearance.status = 'COMPLETED';
+      for (const clearanceId of aircraft.activeClearanceIds)
+        world.clearances[clearanceId]!.status = 'COMPLETED';
       aircraft.activeClearanceIds = [];
       for (const reservation of arbiter.releaseRequest(`surface:move:${id}`))
         emit({

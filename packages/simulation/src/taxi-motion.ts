@@ -8,7 +8,7 @@ export interface TaxiMotionProfile {
   durationSeconds: number;
 }
 
-/** Straight-line rest-to-rest profile; exact piecewise kinematics sampled at fixed ticks. */
+/** Rest-to-rest distance profile; exact piecewise kinematics sampled at fixed ticks. */
 export function createTaxiMotionProfile(
   lengthM: number,
   speed: number,

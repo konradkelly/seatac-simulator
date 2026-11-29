@@ -20,7 +20,12 @@
     "check": "npm run typecheck && npm test && npm run format:check && npm run build && npm run check:worker",
     "check:worker": "node scripts/verify-worker.mjs",
     "demo": "npm run build:engine && node dist/scripts/demo.js",
-    "demo:surface": "npm run build:engine && node dist/scripts/surface-demo.js"
+    "demo:surface": "npm run build:engine && node dist/scripts/surface-demo.js",
+    "demo:curves": "npm run build:engine && node dist/scripts/surface-demo.js --curved",
+    "demo:runway": "npm run build:engine && node dist/scripts/surface-demo.js --runway",
+    "demo:arrival": "npm run build:engine && node dist/scripts/arrival-demo.js",
+    "demo:stand": "npm run build:engine && node dist/scripts/stand-demo.js",
+    "demo:turnaround": "npm run build:engine && node dist/scripts/turnaround-demo.js"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

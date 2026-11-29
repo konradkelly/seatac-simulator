@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { getDebugScenario } from '../../../packages/simulation/src/debug-scenarios.js';
 import type { CameraMode } from './Scene.js';
 import { useSimulation } from './useSimulation.js';
 import { Icon } from './Icon.js';
@@ -38,9 +39,21 @@ export function App() {
   const trigger = useRef<HTMLElement | null>(null);
   const previousPanel = useRef<Panel | null>(null);
   const state = snapshot?.state;
+  const scenario = useMemo(
+    () => getDebugScenario(state?.scenarioId ?? 'SYNTHETIC-TAXI-01'),
+    [state?.scenarioId],
+  );
   const aircraft = Object.values(state?.aircraft ?? {});
+  useEffect(() => {
+    if (state && !Object.hasOwn(state.aircraft, selected) && aircraft[0])
+      setSelected(aircraft[0].id);
+  }, [state?.scenarioId, selected]);
   const reservation = Object.values(state?.reservations ?? {}).find(
-    (item) => item.status === 'ACTIVE',
+    (item) =>
+      item.status === 'ACTIVE' &&
+      item.resourceId ===
+        (scenario.config.runways?.physicalRunways[0]?.protectedZoneId ??
+          'DEMO_INTERSECTION'),
   );
   const status = !ready
     ? 'Connecting'
@@ -103,12 +116,12 @@ export function App() {
   return (
     <div className="simulation-shell" ref={shell}>
       <main className="scene-stage" aria-label="Synthetic airport simulation">
-        {state ? (
+        {snapshot ? (
           <Suspense
             fallback={<div className="scene-fallback">Preparing 3D view…</div>}
           >
             <Scene
-              state={state}
+              snapshot={snapshot}
               selected={selected}
               select={inspect}
               cameraMode={cameraMode}
@@ -133,7 +146,7 @@ export function App() {
             <h1>
               SEA <span>Simulator</span>
             </h1>
-            <p>Synthetic surface operations</p>
+            <p>{scenario.title}</p>
           </div>
         </div>
         <div className="top-stats">
@@ -142,9 +155,13 @@ export function App() {
           </span>
           <span>
             <strong>
-              {aircraft.filter((item) => item.phase === 'TAXI_OUT').length}
+              {
+                aircraft.filter(
+                  (item) => item.groundSpeedMps > 0 && item.phase !== 'EXITED',
+                ).length
+              }
             </strong>{' '}
-            taxiing
+            moving
           </span>
           <span className="synthetic-badge">Simulation only</span>
         </div>
@@ -198,8 +215,8 @@ export function App() {
         />
         <span>
           {reservation
-            ? `Intersection held by ${reservation.aircraftId}`
-            : 'Intersection available'}
+            ? `${scenario.config.runways ? 'Runway' : 'Intersection'} held by ${reservation.aircraftId}`
+            : `${scenario.config.runways ? 'Runway' : 'Intersection'} available`}
         </span>
       </div>
 
@@ -228,11 +245,22 @@ export function App() {
           </header>
           <div className="panel-content">
             {activePanel === 'traffic' && <TrafficPanel {...data} />}
-            {activePanel === 'aircraft' && <AircraftPanel {...data} />}
+            {activePanel === 'aircraft' && (
+              <AircraftPanel
+                {...data}
+                requestCrossing={(aircraftId) =>
+                  send({ kind: 'REQUEST_CROSSING', aircraftId })
+                }
+              />
+            )}
             {activePanel === 'resources' && <ResourcesPanel {...data} />}
             {activePanel === 'timeline' && <TimelinePanel {...data} />}
             {activePanel === 'view' && (
               <ViewPanel
+                scenarioId={scenario.config.scenarioId}
+                loadScenario={(scenarioId) =>
+                  send({ kind: 'LOAD_SCENARIO', scenarioId })
+                }
                 selected={selected}
                 cameraMode={cameraMode}
                 setCameraMode={setCameraMode}
@@ -267,7 +295,9 @@ export function App() {
         <div className="clock-readout">
           <span className="label">SIM TIME</span>
           <strong>{elapsed(state?.tick ?? 0)}</strong>
-          <small>Tick {state?.tick ?? 0} / 600</small>
+          <small>
+            Tick {state?.tick ?? 0} / {snapshot?.durationTicks ?? 600}
+          </small>
         </div>
         <div className="transport">
           <button

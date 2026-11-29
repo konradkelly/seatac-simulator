@@ -62,6 +62,11 @@ export class ResourceArbiter {
   }
 
   validateRequest(request: ResourceRequest): void {
+    if (
+      request.retainUntilReleased !== undefined &&
+      typeof request.retainUntilReleased !== 'boolean'
+    )
+      throw new Error('Invalid retention policy');
     if (!request.id || !request.aircraftId)
       throw new Error('Request and aircraft IDs are required');
     assertTickCount(request.requestedTick);
@@ -188,6 +193,34 @@ export class ResourceArbiter {
       }
     }
     return released;
+  }
+
+  /** Release route protection while retaining an occupied stand from the same atomic grant. */
+  releaseResources(
+    requestId: string,
+    resourceIds: readonly string[],
+  ): Reservation[] {
+    if (
+      !this.grantedRequests.has(requestId) ||
+      !resourceIds.length ||
+      new Set(resourceIds).size !== resourceIds.length
+    )
+      throw new Error('Invalid partial resource release');
+    const selected = resourceIds.map((resourceId) =>
+      [...this.reservations.values()].find(
+        (reservation) =>
+          reservation.requestId === requestId &&
+          reservation.resourceId === resourceId &&
+          (reservation.status === 'ACTIVE' ||
+            reservation.status === 'SCHEDULED'),
+      ),
+    );
+    if (selected.some((reservation) => !reservation))
+      throw new Error(
+        'Resource release requires live claims from the nominated request',
+      );
+    for (const reservation of selected) reservation!.status = 'RELEASED';
+    return structuredClone(selected as Reservation[]);
   }
 
   getReservations(): Reservation[] {
