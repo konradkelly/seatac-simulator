@@ -55,6 +55,27 @@ const eventLabels: Record<string, string> = {
   TUG_DISCONNECTED: 'Tug disconnected',
   STAND_VACATED: 'Full aircraft clear of stand',
   PUSHBACK_COMPLETED: 'Pushback complete; awaiting taxi-out',
+  DEPARTURE_RAMP_HANDOFF: 'Transferred to outbound ramp control',
+  DEPARTURE_RUNWAY_ASSIGNED: 'Departure runway assigned',
+  RAMP_OUT_CLEARED: 'Outbound ramp permission issued',
+  RAMP_OUT_STARTED: 'Outbound ramp movement started',
+  DEPARTURE_GROUND_HANDOFF: 'Stopped for outbound ground handoff',
+  TAXI_OUT_CLEARED: 'Taxi-out permission issued',
+  TAXI_OUT_STARTED: 'Taxi-out started',
+  DEPARTURE_RAMP_VACATED: 'Full aircraft clear; ramp protection released',
+  DEPARTURE_HOLD_SHORT: 'Stopped at runway hold; entry not authorized',
+  DEPARTURE_RUNWAY_HANDOFF: 'Transferred to runway control',
+  DEPARTURE_RUNWAY_WAITING: 'Runway occupied; holding short',
+  LINEUP_CLEARED: 'Runway line-up permission issued',
+  LINEUP_STARTED: 'Runway lineup started',
+  DEPARTURE_GROUND_VACATED: 'Full aircraft clear; taxi lanes released',
+  LINEUP_COMPLETE: 'Lined up and stopped; awaiting takeoff permission',
+  TAKEOFF_CLEARED: 'Takeoff permission issued',
+  TAKEOFF_ROLL_STARTED: 'Takeoff roll started',
+  AIRCRAFT_LIFTOFF: 'Airborne; initial climb started',
+  DEPARTURE_RUNWAY_VACATED:
+    'Full aircraft beyond departure end; runway released',
+  DEPARTURE_EXITED: 'Departure complete; aircraft left modeled area',
 };
 export function elapsed(tick: number): string {
   return `${String(Math.floor(tick / 600)).padStart(2, '0')}:${((tick % 600) / 10).toFixed(1).padStart(4, '0')}`;
@@ -84,6 +105,9 @@ export function resourceLabel(
     return 'Runway crossing';
   if (id === 'ARRIVAL_TAXILANE') return 'Arrival taxi lane';
   if (id === 'ARRIVAL_RAMP_LANE') return 'Ramp lead-in lane';
+  if (id === 'DEPARTURE_RAMP_LANE') return 'Outbound ramp lane';
+  if (id === 'DEPARTURE_TAXILANE') return 'Outbound taxi lane';
+  if (id === 'DEPARTURE_HOLD') return 'Departure runway hold';
   if (id === 'PUSHBACK_CORRIDOR_A1') return 'DEMO-A1 pushback corridor';
   if (id === 'ARRIVAL_STAND_A1' || id === 'DEMO-A1') return 'Stand DEMO-A1';
   return id === 'DEMO_INTERSECTION' ? 'Shared taxi intersection' : id;

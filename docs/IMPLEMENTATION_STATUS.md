@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-29.
+Updated 2026-11-30.
 
 ## Review of the previous session
 
@@ -593,3 +593,111 @@ Mobile and remaining overlay/export/crossing interaction checks remain pending.
 This advances M3 through turnaround and pushback only. Taxi-out, runway lineup,
 takeoff/climb, full departure completion, nearby moving traffic, and real KSEA
 geometry remain unimplemented.
+
+## Outbound ramp and taxi-to-hold slice
+
+The eighth scenario, **Arrival to departure hold**, extends the seventh through
+forward ramp movement, a stopped transfer to ground control, and taxi-out to
+`OUT-HOLD`, 80m west of the runway centerline. The route uses level straight segments
+and tangent 60m-radius arcs; the entire modeled aircraft footprint stays outside
+runway protection. The selected departure direction is fictional DEMO-01. The older
+arrival and pushback-only cases preserve their prior behavior.
+
+`ResourceRequest.continuesRequestId` permits an explicit movement handoff to acquire
+distinct additional resources alongside an existing active, explicitly retained
+bundle for the same aircraft. Only the nominated parent bundle is exempt from
+conflict checking. Independent same-aircraft requests, siblings, other aircraft,
+future/expired/released parents, and timed parents do not receive that exemption.
+The acquisition stays atomic and retains normal arbitration ordering. Reservations
+record the parent request ID; permission remains separate from resource ownership.
+
+`DepartureGroundController` requests all outbound ramp/taxi/hold resources while
+keeping the three inherited pushback claims. A busy outbound lane produces one
+`TAXI_SEGMENT_BUSY` hold notification, no partial claims, no movement, and automatic
+retry. A grant issues only ramp-scoped `RAMP_MOVE` permission. The aircraft stops
+at the ramp boundary and waits for a separate ground-scoped `TAXI` clearance.
+
+After a nominated ground waypoint, the controller releases the inherited pushback
+bundle and outbound ramp lane together. Validation requires every remaining ground
+edge to stay outside the conservative bounds of all inherited/ramp geometry, expanded
+by the lane half-width and aircraft bounding-circle radius. Full-circle bounds for
+arcs intentionally overestimate the area; the runtime also checks the current full
+footprint before release. This prevents both early release and reentry into released
+ramp protection. The outbound taxi lane and hold remain retained at the final stop
+until a future runway controller moves the aircraft clear.
+
+Normal milestones: outbound ramp handoff at 410.9s, ramp motion at 413.9s, stopped
+ground handoff at 501.3s, ground motion at 504.3s, full ramp clearance/release at
+541.4s, and `HOLD_SHORT / SURFACE` at 595.3s. The final aircraft has zero speed,
+wait reason `RUNWAY_SLOT`, and no active clearance or route. It has no runway entry,
+lineup, crossing, or takeoff permission. The runway can be occupied by a separate
+booking without preventing taxi to this safe hold.
+
+`npm run demo:taxi-out -- --lane-busy` reserves the outbound taxi lane after pushback
+starts, releases it at 600.0s, and reaches the hold at 781.4s. It is a logical blocker,
+not animated traffic. The browser uses the free-lane case and a 9000-tick duration.
+The inspector now shows outbound permission status separately from completed inbound
+clearances, and resource history explains ramp release versus retained hold occupancy.
+
+All 330 tests and the bundled-worker checks pass, including continuation ownership
+and atomicity, busy-lane retry, retained protection through handoffs, full clearance
+before ramp reuse, forward pose continuity, clearance tampering, runway denial,
+rate-independent replay, and scenario reset. Browser QA for the eighth case is
+pending: the 2026-11-30 attempt failed because the Computer Use native pipe was
+unavailable (system cannot find the file), including after resetting the tool session
+and retrying. This is a different blocker from the earlier URL-confidence failure.
+This eighth case stops at the runway hold. The ninth case below completes departure.
+
+## Runway lineup, takeoff and climb-out slice
+
+The ninth browser scenario, **Full arrival / turnaround / departure**, extends
+the same aircraft continuously from approach through world exit. `DepartureController`
+waits for the protected outbound hold, requests the shared physical runway resource,
+and retains the inherited taxi lane and hold during a tangent 60m-radius lineup.
+Runway authority issues a scoped `LINE_UP` clearance only after the resource grant.
+The aircraft stops on the centerline, releases the ground claims, and waits five
+seconds for a separate scoped `TAKEOFF` clearance. Lineup authority never permits
+a takeoff roll. A busy runway keeps the aircraft stopped outside and retries.
+
+Configuration validates the hold/entry connection, runway direction and alignment,
+path tangency and turn limits, aircraft compatibility, positive performance and
+handoff values, full clearance of inherited ground envelopes, and sufficient
+remaining runway for the modeled takeoff. The entire remaining departure path is
+proved clear of the released ground lanes. Movement checks clearance issuer,
+action, aircraft, physical runway, direction, entry, validity interval, phase,
+flight mode, and retained protection before changing pose. Controller request IDs
+are reserved from generic booking commands.
+
+The still-air takeoff accelerates at 2 m/s² to a configured 145 kt liftoff speed.
+Rotation progresses over three seconds. Height and vertical speed start continuously
+at liftoff, ramping to a 6 m/s climb over six seconds; horizontal climb speed remains
+constant. The runway claim remains active until the aircraft's bounding-circle
+footprint passes the departure end. Exit occurs 2,000m beyond that end, at about
+226.5m above the fictional level runway. These are scenario approximations, not
+manufacturer performance or a published KSEA departure procedure.
+
+Normal milestones: lineup permission/start at 598.4s, lineup stop/ground release at
+630.5s, takeoff permission/roll at 635.5s, liftoff at 672.8s, full runway clearance
+at 687.1s, and `EXITED` at 713.6s. No active reservations or clearances remain.
+`npm run demo:departure -- --runway-busy` holds for a reciprocal-direction booking
+until 700.0s and exits at 815.2s. `-- --hold-takeoff` leaves the aircraft stopped
+on the centerline with retained runway protection beyond the estimated end.
+
+Aircraft inspection distinguishes line-up and takeoff authority, movement and wait
+states, and departure completion. Resource history describes ground and runway
+release conditions, and the timeline labels each departure transition. The older
+eight scenarios retain their previous behavior.
+
+All 387 tests pass. New coverage includes full lifecycle continuity and motion
+limits, both-direction runway denial, permission and claim tampering, retained
+occupancy beyond estimates, safe lane/runway reuse, no departure after a go-around,
+identical replay at all four rates, invalid configurations, and worker-session reset.
+The built-worker check compares intermediate lineup, takeoff and climb states as
+well as final departure state against the headless engine, then verifies reset.
+All TypeScript, formatting and production build checks pass.
+
+Browser visual QA for taxi-out and departure remains pending. On 2026-11-30 a fresh
+Computer Use attempt again failed to connect to the native pipe (system cannot find
+the file). Automated worker checks do not replace that visual verification.
+The synthetic single-aircraft lifecycle is complete; real geometry, multiple moving
+arrivals/departures, and the broader M0/M1/M4 gates remain unfinished.

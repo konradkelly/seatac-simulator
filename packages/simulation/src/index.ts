@@ -22,6 +22,16 @@ export {
 export { RunwayCoordinator } from './runway.js';
 export { createSyntheticArrivalToStandConfig } from './synthetic-arrival-stand.js';
 export type { ArrivalGroundConfiguration } from './arrival-ground.js';
+export type { DepartureGroundConfiguration } from './departure-ground.js';
+export type { DepartureConfiguration } from './departure.js';
+export {
+  createSyntheticDepartureConfig,
+  scheduleBusyDepartureRunway,
+} from './synthetic-departure.js';
+export {
+  createSyntheticDepartureGroundConfig,
+  scheduleBusyDepartureLane,
+} from './synthetic-departure-ground.js';
 export type { TurnaroundPushbackConfiguration } from './turnaround-pushback.js';
 export {
   createSyntheticTurnaroundConfig,

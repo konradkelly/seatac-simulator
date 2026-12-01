@@ -25,7 +25,9 @@
     "demo:runway": "npm run build:engine && node dist/scripts/surface-demo.js --runway",
     "demo:arrival": "npm run build:engine && node dist/scripts/arrival-demo.js",
     "demo:stand": "npm run build:engine && node dist/scripts/stand-demo.js",
-    "demo:turnaround": "npm run build:engine && node dist/scripts/turnaround-demo.js"
+    "demo:turnaround": "npm run build:engine && node dist/scripts/turnaround-demo.js",
+    "demo:taxi-out": "npm run build:engine && node dist/scripts/taxi-out-demo.js",
+    "demo:departure": "npm run build:engine && node dist/scripts/departure-demo.js"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

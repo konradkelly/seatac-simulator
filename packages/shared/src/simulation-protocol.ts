@@ -9,7 +9,9 @@ export type DebugScenarioId =
   | 'SYNTHETIC-MANUAL-CROSSING-01'
   | 'SYNTHETIC-ARRIVAL-01'
   | 'SYNTHETIC-ARRIVAL-STAND-01'
-  | 'SYNTHETIC-TURNAROUND-01';
+  | 'SYNTHETIC-TURNAROUND-01'
+  | 'SYNTHETIC-TAXI-OUT-01'
+  | 'SYNTHETIC-DEPARTURE-01';
 
 export type SimulationCommand =
   | { kind: 'PAUSE' | 'RESUME' | 'RESET' }
@@ -47,7 +49,9 @@ export function parseSimulationCommand(value: unknown): SimulationCommand {
       command.scenarioId === 'SYNTHETIC-MANUAL-CROSSING-01' ||
       command.scenarioId === 'SYNTHETIC-ARRIVAL-01' ||
       command.scenarioId === 'SYNTHETIC-ARRIVAL-STAND-01' ||
-      command.scenarioId === 'SYNTHETIC-TURNAROUND-01')
+      command.scenarioId === 'SYNTHETIC-TURNAROUND-01' ||
+      command.scenarioId === 'SYNTHETIC-TAXI-OUT-01' ||
+      command.scenarioId === 'SYNTHETIC-DEPARTURE-01')
   )
     return { kind: 'LOAD_SCENARIO', scenarioId: command.scenarioId };
   if (

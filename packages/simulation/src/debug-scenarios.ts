@@ -15,6 +15,14 @@ import {
   createSyntheticTurnaroundConfig,
   SYNTHETIC_TURNAROUND_DURATION_TICKS,
 } from './synthetic-turnaround.js';
+import {
+  createSyntheticDepartureGroundConfig,
+  SYNTHETIC_TAXI_OUT_DURATION_TICKS,
+} from './synthetic-departure-ground.js';
+import {
+  createSyntheticDepartureConfig,
+  SYNTHETIC_DEPARTURE_DURATION_TICKS,
+} from './synthetic-departure.js';
 
 export const debugScenarioOptions: readonly {
   id: DebugScenarioId;
@@ -27,6 +35,11 @@ export const debugScenarioOptions: readonly {
   { id: 'SYNTHETIC-ARRIVAL-01', title: 'Arrival / landing / runway exit' },
   { id: 'SYNTHETIC-ARRIVAL-STAND-01', title: 'Arrival to stand' },
   { id: 'SYNTHETIC-TURNAROUND-01', title: 'Arrival / turnaround / pushback' },
+  { id: 'SYNTHETIC-TAXI-OUT-01', title: 'Arrival to departure hold' },
+  {
+    id: 'SYNTHETIC-DEPARTURE-01',
+    title: 'Full arrival / turnaround / departure',
+  },
 ];
 export function createCurvedSurfaceConfig(): EngineConfiguration {
   const config = createSyntheticSurfaceConfig();
@@ -134,6 +147,18 @@ export function getDebugScenario(id: string): {
 } {
   const option = debugScenarioOptions.find((item) => item.id === id);
   if (!option) throw new Error(`Unknown debug scenario: ${id}`);
+  if (id === 'SYNTHETIC-DEPARTURE-01')
+    return {
+      title: option.title,
+      config: createSyntheticDepartureConfig(),
+      durationTicks: SYNTHETIC_DEPARTURE_DURATION_TICKS,
+    };
+  if (id === 'SYNTHETIC-TAXI-OUT-01')
+    return {
+      title: option.title,
+      config: createSyntheticDepartureGroundConfig(),
+      durationTicks: SYNTHETIC_TAXI_OUT_DURATION_TICKS,
+    };
   if (id === 'SYNTHETIC-TURNAROUND-01')
     return {
       title: option.title,

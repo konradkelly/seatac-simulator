@@ -250,6 +250,8 @@ export interface Reservation {
   requestId: Id;
   /** Movement claims retain protection beyond the estimated end until explicitly released. */
   releasePolicy?: 'EXPLICIT';
+  /** Linked movement handoff; the prior retained bundle remains protected until cleared. */
+  continuesRequestId?: Id;
 }
 
 export interface RoutePlan {

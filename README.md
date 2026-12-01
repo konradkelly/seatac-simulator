@@ -1,6 +1,6 @@
 # Sea-Tac Airport & Nearby Airspace Simulator
 
-**Planning package v0.3 + engine foundations — updated 2026-11-29**
+**Planning package v0.3 + engine foundations — updated 2026-11-30**
 
 A browser-based, autonomous airport operations simulator centered on Seattle–Tacoma International Airport (SEA/KSEA). Its purpose is to model coherent aircraft decisions and airport resource conflicts—not to provide a certified training device or operational ATC guidance.
 
@@ -15,9 +15,10 @@ with playback controls, aircraft inspection, overlays, and a decision timeline.
 Analytic curved taxi guidance, scoped runway crossing authority, and a synthetic
 arrival/landing/runway-exit controller and ground/ramp handoff to a stand are
 implemented. Turnaround service dependencies and protected reverse pushback extend
-the arrival through a seventh debug scenario.
-Real airport data, multi-aircraft arrival sequencing, taxi-out from the pushback
-endpoint, and lineup/takeoff motion are still pending.
+the arrival through a seventh debug scenario. An eighth continues through outbound
+ramp/ground handoffs and taxi-out to a protected runway hold.
+A ninth completes runway lineup, separately authorized takeoff, and climb-out.
+Real airport data and multi-aircraft arrival sequencing remain pending.
 See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
 for the review, implemented scope, and next slice.
 
@@ -76,10 +77,27 @@ dependent service tasks, separate ramp pushback permission, and a curved reverse
 tug path. Services finish at 301.1s; pushback starts at 306.1s, stops at 407.8s,
 and completes tug disconnection at 410.8s. The Aircraft panel shows service progress
 and tug status. The stand is then released, while the occupied corridor and lanes
-stay protected. This case ends stopped at the taxi-ready position; taxi-out and
-takeoff are not implemented yet. Service durations and tug performance are compressed
+stay protected. This case ends stopped at the taxi-ready position; later scenarios
+continue through taxi-out and departure. Service durations and tug performance are compressed
 fictional values. Desktop Chrome checks cover this sequence, pause/step/reset,
 follow-camera rendering, and resource/timeline displays.
+Choose **Arrival to departure hold** to continue past pushback. Ramp permission
+starts forward movement at 413.9s. The aircraft stops at the ramp boundary at
+501.3s, receives separate ground permission at 504.3s, clears the protected ramp
+area at 541.4s, and stops short of **DEMO-01** at 595.3s. Runway entry, lineup,
+and takeoff are not authorized by taxi permission. The outbound taxi lane and hold
+remain reserved while the aircraft waits. This fictional case lasts 15 simulated
+minutes; the original pushback-only case remains available.
+Choose **Full arrival / turnaround / departure** to continue through runway entry
+and climb-out. Lineup starts at 598.4s and stops on the centerline at 630.5s,
+releasing the cleared taxi lane and hold. Separate takeoff permission starts the
+roll at 635.5s. The aircraft lifts off at 672.8s, clears the departure end with its
+full footprint at 687.1s, and exits the modeled area at 713.6s. The inspector shows
+line-up and takeoff permissions independently. Runway protection remains held after
+liftoff until the full aircraft clears the departure end. This is a fictional,
+still-air intersection departure, with a 145 kt liftoff speed and 6 m/s climb.
+Visual checks for the eighth and ninth cases remain pending because Computer Use
+could not connect to its native pipe on 2026-11-30.
 The top-right fullscreen icon optionally
 hides browser chrome when supported; Escape exits browser fullscreen first.
 Hidden browser tabs auto-pause.
@@ -97,6 +115,11 @@ npm run demo:stand
 npm run demo:stand -- --stand-busy
 npm run demo:turnaround
 npm run demo:turnaround -- --corridor-busy
+npm run demo:taxi-out
+npm run demo:taxi-out -- --lane-busy
+npm run demo:departure
+npm run demo:departure -- --runway-busy
+npm run demo:departure -- --hold-takeoff
 ```
 
 `npm run demo` shows two fictional aircraft IDs competing for a synthetic runway:
@@ -144,7 +167,17 @@ free stand.
 It keeps the ready aircraft at the stand until the corridor releases at 450.0s;
 pushback then completes at 556.7s. The blocker is a resource booking, not an animated
 vehicle. This variant is available in the CLI and tests.
-`SEA-001` remains a design fixture. The browser runs seven synthetic debug cases.
+`npm run demo:taxi-out -- --lane-busy` holds the outbound taxi lane until 600.0s.
+The aircraft stays at its protected pushback endpoint without partial route claims;
+after the lane releases, it completes taxi-out to the hold at 781.4s. This blocker
+is a logical resource booking rather than a moving second aircraft.
+`npm run demo:departure -- --runway-busy` holds outside until a reciprocal-direction
+booking releases at 700.0s, then departs and exits at 815.2s. With `--hold-takeoff`,
+the aircraft lines up and remains stopped; its runway reservation stays active
+beyond the estimated end, and no takeoff clearance is issued. These variants are
+headless safety demonstrations; the browser runs the normal departure.
+
+`SEA-001` remains a design fixture. The browser runs nine synthetic debug cases.
 
 ## Stack
 

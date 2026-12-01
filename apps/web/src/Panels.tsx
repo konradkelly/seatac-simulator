@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import type { FlightPhase } from '../../../src/contracts.js';
 import type {
   DebugSnapshot,
   DebugScenarioId,
@@ -106,6 +107,9 @@ export function AircraftPanel({
   );
   if (!aircraft || !state)
     return <p className="panel-intro">Connecting to aircraft data…</p>;
+  const departing = Boolean(
+    definition.departureGround && aircraft.pushbackStatus === 'COMPLETE',
+  );
   const route = aircraft.activeRouteId
     ? state.routes[aircraft.activeRouteId]
     : undefined;
@@ -118,12 +122,28 @@ export function AircraftPanel({
   const landingClearance = Object.values(state.clearances).find(
     (item) => item.aircraftId === selected && item.action === 'LAND',
   );
-  const taxiHistory = Object.values(state.clearances).find(
-    (item) => item.aircraftId === selected && item.action === 'TAXI',
+  const lineupClearance = Object.values(state.clearances).find(
+    (item) => item.aircraftId === selected && item.action === 'LINE_UP',
   );
-  const rampClearance = Object.values(state.clearances).find(
-    (item) => item.aircraftId === selected && item.action === 'RAMP_MOVE',
+  const takeoffClearance = Object.values(state.clearances).find(
+    (item) => item.aircraftId === selected && item.action === 'TAKEOFF',
   );
+  const taxiHistory = Object.values(state.clearances)
+    .filter(
+      (item) =>
+        item.aircraftId === selected &&
+        item.action === 'TAXI' &&
+        (!departing || item.id.startsWith('departure-ground:')),
+    )
+    .at(-1);
+  const rampClearance = Object.values(state.clearances)
+    .filter(
+      (item) =>
+        item.aircraftId === selected &&
+        item.action === 'RAMP_MOVE' &&
+        (!departing || item.id.startsWith('departure-ground:')),
+    )
+    .at(-1);
   const pushbackClearance = Object.values(state.clearances).find(
     (item) => item.aircraftId === selected && item.action === 'PUSHBACK',
   );
@@ -134,6 +154,32 @@ export function AircraftPanel({
     (item) => item.aircraftId === selected,
   );
   const manual = state.scenarioId === 'SYNTHETIC-MANUAL-CROSSING-01';
+  const runwayMessages: Partial<Record<FlightPhase, string>> = {
+    LINE_UP:
+      aircraft.waitReason === 'CLEARANCE_REQUIRED'
+        ? 'Lined up and stopped. Waiting for separate takeoff permission; the runway remains protected.'
+        : 'Entering the runway under line-up permission. Takeoff is not yet authorized.',
+    TAKEOFF_ROLL: 'Takeoff cleared. Accelerating along the runway centerline.',
+    INITIAL_CLIMB: aircraft.activeReservationIds.length
+      ? 'Climbing out. Runway protection remains held until the full aircraft clears the departure end.'
+      : 'Climbing beyond the runway. Runway protection has been released.',
+    EXITED:
+      'Departure complete. The aircraft has left the modeled area and released all resources.',
+  };
+  const departureMessage = !departing
+    ? undefined
+    : (runwayMessages[aircraft.phase] ??
+      (aircraft.phase === 'HOLD_SHORT'
+        ? `Holding short of runway ${aircraft.assignedRunwayDirectionId}. Line-up and takeoff permission have not been issued.`
+        : aircraft.waitReason === 'TAXI_SEGMENT_BUSY'
+          ? 'Outbound route occupied. Holding at the protected pushback endpoint.'
+          : aircraft.phase === 'RAMP_OUT'
+            ? aircraft.waitReason === 'NONE'
+              ? 'Following the outbound ramp route.'
+              : 'Waiting for ramp permission to leave the pushback endpoint.'
+            : aircraft.waitReason === 'CLEARANCE_REQUIRED'
+              ? 'Stopped at the ramp boundary, waiting for ground taxi clearance.'
+              : 'Taxiing to the runway hold under ground control.'));
   const pending = snapshot?.crossingRequests.find(
     (request) => request.aircraftId === selected,
   );
@@ -181,41 +227,43 @@ export function AircraftPanel({
             : 'REASON FOR HOLDING'}
         </span>
         <p>
-          {aircraft.phase === 'HOLD_SHORT' && aircraft.waitReason === 'NONE'
-            ? 'Waiting to evaluate taxi permission at the next tick.'
-            : aircraft.phase === 'TURNAROUND'
-              ? 'Parked while the required service tasks finish.'
-              : aircraft.phase === 'READY_FOR_PUSHBACK'
-                ? aircraft.pushbackStatus === 'ATTACHED'
-                  ? 'Tug connected. Completing checks before reversing.'
-                  : aircraft.waitReason === 'PUSHBACK_BLOCKED'
-                    ? 'Ready for departure; the pushback corridor is occupied.'
-                    : 'All services complete. Waiting for ramp pushback permission.'
-                : aircraft.phase === 'PUSHBACK'
-                  ? aircraft.pushbackStatus === 'DISCONNECTING'
-                    ? 'Stopped at the pushback endpoint. Disconnecting the tug.'
-                    : 'Reversing along the protected pushback path.'
-                  : aircraft.phase === 'RAMP_OUT'
-                    ? 'Pushback complete. Stopped at the taxi-ready position, awaiting taxi-out clearance.'
-                    : aircraft.phase === 'AT_STAND'
-                      ? `Parked at ${aircraft.assignedStandId}. The stand remains occupied.`
-                      : definition.arrivalGround && aircraft.phase === 'RAMP_IN'
-                        ? aircraft.waitReason === 'CLEARANCE_REQUIRED'
-                          ? 'Stopped at the ramp boundary, waiting for ramp permission.'
-                          : `Following the ramp lead-in to ${aircraft.assignedStandId}.`
+          {departureMessage ??
+            (aircraft.phase === 'HOLD_SHORT' && aircraft.waitReason === 'NONE'
+              ? 'Waiting to evaluate taxi permission at the next tick.'
+              : aircraft.phase === 'TURNAROUND'
+                ? 'Parked while the required service tasks finish.'
+                : aircraft.phase === 'READY_FOR_PUSHBACK'
+                  ? aircraft.pushbackStatus === 'ATTACHED'
+                    ? 'Tug connected. Completing checks before reversing.'
+                    : aircraft.waitReason === 'PUSHBACK_BLOCKED'
+                      ? 'Ready for departure; the pushback corridor is occupied.'
+                      : 'All services complete. Waiting for ramp pushback permission.'
+                  : aircraft.phase === 'PUSHBACK'
+                    ? aircraft.pushbackStatus === 'DISCONNECTING'
+                      ? 'Stopped at the pushback endpoint. Disconnecting the tug.'
+                      : 'Reversing along the protected pushback path.'
+                    : aircraft.phase === 'RAMP_OUT'
+                      ? 'Pushback complete. Stopped at the taxi-ready position, awaiting taxi-out clearance.'
+                      : aircraft.phase === 'AT_STAND'
+                        ? `Parked at ${aircraft.assignedStandId}. The stand remains occupied.`
                         : definition.arrivalGround &&
-                            aircraft.phase === 'TAXI_IN'
-                          ? aircraft.waitReason === 'NONE'
-                            ? 'Taxiing to the ramp boundary under ground control.'
-                            : waitLabels[aircraft.waitReason]
-                          : aircraft.phase === 'TAXI_IN' && definition.arrival
-                            ? 'Stopped clear of the runway. A route to a stand is not yet implemented.'
-                            : definition.arrival &&
-                                aircraft.waitReason === 'NONE'
-                              ? `${phaseLabel(aircraft.phase)} on the modeled arrival path.`
-                              : aircraft.phase === 'GO_AROUND'
-                                ? 'Climbing away because the runway is unavailable.'
-                                : waitLabels[aircraft.waitReason]}
+                            aircraft.phase === 'RAMP_IN'
+                          ? aircraft.waitReason === 'CLEARANCE_REQUIRED'
+                            ? 'Stopped at the ramp boundary, waiting for ramp permission.'
+                            : `Following the ramp lead-in to ${aircraft.assignedStandId}.`
+                          : definition.arrivalGround &&
+                              aircraft.phase === 'TAXI_IN'
+                            ? aircraft.waitReason === 'NONE'
+                              ? 'Taxiing to the ramp boundary under ground control.'
+                              : waitLabels[aircraft.waitReason]
+                            : aircraft.phase === 'TAXI_IN' && definition.arrival
+                              ? 'Stopped clear of the runway. A route to a stand is not yet implemented.'
+                              : definition.arrival &&
+                                  aircraft.waitReason === 'NONE'
+                                ? `${phaseLabel(aircraft.phase)} on the modeled arrival path.`
+                                : aircraft.phase === 'GO_AROUND'
+                                  ? 'Climbing away because the runway is unavailable.'
+                                  : waitLabels[aircraft.waitReason])}
         </p>
       </div>
       {definition.turnaroundPushback && (
@@ -299,6 +347,22 @@ export function AircraftPanel({
         </div>
       )}
       <dl className="inspection-fields">
+        {departing && (
+          <>
+            <div>
+              <dt>Departure runway</dt>
+              <dd>{aircraft.assignedRunwayDirectionId}</dd>
+            </div>
+            <div>
+              <dt>Runway entry permission</dt>
+              <dd>{lineupClearance?.status ?? 'Not issued'}</dd>
+            </div>
+            <div>
+              <dt>Takeoff clearance</dt>
+              <dd>{takeoffClearance?.status ?? 'Not issued'}</dd>
+            </div>
+          </>
+        )}
         {definition.arrival && (
           <>
             <div>
@@ -416,9 +480,20 @@ export function AircraftPanel({
         <p>
           {route
             ? `${scenario.edges.find((edge) => edge.id === route.edgeIds[0])?.fromNodeId ?? journey?.fromNodeId} / ${route.destinationNodeId}`
-            : aircraft.phase === 'AT_STAND'
-              ? `Parked at ${aircraft.assignedStandId}`
-              : 'Waiting for route'}
+            : departing && aircraft.phase === 'HOLD_SHORT'
+              ? `Stopped at ${definition.departureGround!.holdNodeId}`
+              : departing && aircraft.phase === 'LINE_UP'
+                ? `Lined up on ${aircraft.assignedRunwayDirectionId}`
+                : departing &&
+                    ['TAKEOFF_ROLL', 'INITIAL_CLIMB', 'EXITED'].includes(
+                      aircraft.phase,
+                    )
+                  ? aircraft.phase === 'EXITED'
+                    ? 'Departure complete'
+                    : `Departing ${aircraft.assignedRunwayDirectionId}`
+                  : aircraft.phase === 'AT_STAND'
+                    ? `Parked at ${aircraft.assignedStandId}`
+                    : 'Waiting for route'}
         </p>
         <small>
           {route
@@ -428,16 +503,18 @@ export function AircraftPanel({
                 .toFixed(1)
             : '—'}
           m ·{' '}
-          {aircraft.activeRouteId?.startsWith('pushback:')
-            ? 'reverse tug path'
-            : definition.arrivalGround
-              ? aircraft.activeRouteId?.includes(':RAMP:') ||
-                aircraft.phase === 'AT_STAND'
-                ? 'stand lead-in'
-                : 'arrival route'
-              : journey?.crossingId
-                ? 'runway crossing'
-                : 'shared intersection'}
+          {departing
+            ? 'outbound route'
+            : aircraft.activeRouteId?.startsWith('pushback:')
+              ? 'reverse tug path'
+              : definition.arrivalGround
+                ? aircraft.activeRouteId?.includes(':RAMP:') ||
+                  aircraft.phase === 'AT_STAND'
+                  ? 'stand lead-in'
+                  : 'arrival route'
+                : journey?.crossingId
+                  ? 'runway crossing'
+                  : 'shared intersection'}
         </small>
       </div>
       <p className="panel-note">
@@ -473,15 +550,19 @@ export function ResourcesPanel({ snapshot, select }: DataProps) {
   return (
     <>
       <p className="panel-intro">
-        {config.turnaroundPushback
-          ? 'The stand stays reserved through services and pushback. Once the tug disconnects, the stand is released; the occupied corridor and lanes stay protected pending taxi-out.'
-          : config.arrivalGround
-            ? 'Runway protection is released before ground handoff. Taxi/ramp lanes are released after parking; the occupied stand remains reserved.'
-            : config.arrival
-              ? 'The landing operation protects the whole physical runway through rollout and the complete exit. No stand route is implemented yet.'
-              : config.runways
-                ? 'Both runway directions share one protected resource. RUNWAY-OP is a scripted booking, not an animated flight.'
-                : 'Shared intersection protection and reservation history, updated on every simulation tick.'}
+        {config.departure
+          ? 'Taxi lanes remain protected through lineup. Takeoff needs separate runway permission. Runway protection releases only after the full aircraft clears the departure end.'
+          : config.departureGround
+            ? 'The outbound route is acquired while pushback protection remains held. Ramp claims release only after the full aircraft clears the area. The taxi lane and runway hold remain protected while waiting.'
+            : config.turnaroundPushback
+              ? 'The stand stays reserved through services and pushback. Once the tug disconnects, the stand is released; the occupied corridor and lanes stay protected pending taxi-out.'
+              : config.arrivalGround
+                ? 'Runway protection is released before ground handoff. Taxi/ramp lanes are released after parking; the occupied stand remains reserved.'
+                : config.arrival
+                  ? 'The landing operation protects the whole physical runway through rollout and the complete exit. No stand route is implemented yet.'
+                  : config.runways
+                    ? 'Both runway directions share one protected resource. RUNWAY-OP is a scripted booking, not an animated flight.'
+                    : 'Shared intersection protection and reservation history, updated on every simulation tick.'}
       </p>
       <div className="resource-status">
         <span className="label">
@@ -494,7 +575,7 @@ export function ResourcesPanel({ snapshot, select }: DataProps) {
           {primaryClaim?.aircraftId === 'RUNWAY-OP'
             ? 'A scripted runway operation holds this strip until 20.0s. It is a resource booking, not an animated flight.'
             : primaryClaim
-              ? 'The route stays protected until the aircraft stops clear at its destination.'
+              ? 'Protection stays held until the full aircraft clears the protected area.'
               : 'No aircraft currently holds this resource.'}
         </p>
       </div>
@@ -520,6 +601,20 @@ export function ResourcesPanel({ snapshot, select }: DataProps) {
           <p>
             Ramp permission and a complete corridor claim are required before
             the tug moves.
+          </p>
+        </div>
+      )}
+      {config.departureGround && (
+        <div className="resource-status">
+          <span className="label">DEPARTURE HOLD</span>
+          <strong>
+            {live.some((item) => item.resourceId === 'DEPARTURE_HOLD')
+              ? 'Protected'
+              : 'Available'}
+          </strong>
+          <p>
+            Taxi permission ends outside the runway. Line-up and takeoff require
+            separate runway authority.
           </p>
         </div>
       )}
@@ -576,8 +671,18 @@ export function ResourcesPanel({ snapshot, select }: DataProps) {
                               config.arrivalGround?.stand.clearanceZoneId
                             ? 'Retained while stand is occupied'
                             : item.requestId.startsWith('pushback:')
-                              ? 'Retained pending taxi-out'
-                              : 'After route completion'
+                              ? config.departureGround
+                                ? 'After full ramp clearance'
+                                : 'Retained pending taxi-out'
+                              : item.requestId.startsWith('departure-ground:')
+                                ? item.resourceId === 'DEPARTURE_RAMP_LANE'
+                                  ? 'After full ramp clearance'
+                                  : config.departure
+                                    ? 'After lining up clear of taxi lanes'
+                                    : 'Retained at runway hold'
+                                : item.requestId.startsWith('departure:')
+                                  ? 'After full departure-end clearance'
+                                  : 'After route completion'
                         : 'Timed booking'}
                     </dd>
                   </div>
@@ -729,7 +834,9 @@ export function ViewPanel(props: ViewSettings & { selected: string }) {
                 id === 'SYNTHETIC-MANUAL-CROSSING-01' ||
                 id === 'SYNTHETIC-ARRIVAL-01' ||
                 id === 'SYNTHETIC-ARRIVAL-STAND-01' ||
-                id === 'SYNTHETIC-TURNAROUND-01'
+                id === 'SYNTHETIC-TURNAROUND-01' ||
+                id === 'SYNTHETIC-TAXI-OUT-01' ||
+                id === 'SYNTHETIC-DEPARTURE-01'
               )
                 props.loadScenario(id);
             }}

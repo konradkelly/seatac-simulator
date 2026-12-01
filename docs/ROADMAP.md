@@ -59,6 +59,10 @@
 - `SEA-DEPARTURE-01` completes without position edits.
 - Denied runway entry produces hold, never a crossing.
 
+The synthetic analogue is implemented as `SYNTHETIC-DEPARTURE-01`: one continuous
+arrival, turnaround, pushback, taxi-out, lineup, takeoff and climb-out. It does not
+complete the real-data gate or the remaining M0/M1 foundations.
+
 ## M4 — Four-aircraft scenario and scheduling
 
 ### Deliverables
@@ -219,8 +223,27 @@ timeline. The previous Computer Use URL-confidence blocker did not recur on retr
 Mobile, remaining overlay/download interactions, and the earlier crossing scenarios
 still need their separate UI checks.
 
-Next, continue from the protected pushback endpoint through ramp/ground handoff,
-taxi-out, hold-short, lineup, takeoff and climb-out. Release retained pushback lanes
-only after the full aircraft moves clear. This remains an M3 partial slice, not a
-completed departure. Real-world Sea-Tac geometry and multi-aircraft arrival
-sequencing remain separate tasks.
+The eighth case, **Arrival to departure hold**, now continues from the pushback
+endpoint through separate ramp/ground handoffs and taxi-out. It acquires the full
+outbound route without dropping inherited pushback protection, stops at the ramp
+boundary, and releases ramp claims only after the full aircraft and remaining route
+are outside the conservative protected envelope. Taxi permission ends at the runway
+hold; no runway entry or takeoff authority is issued. Run `npm run demo:taxi-out`,
+optionally with `-- --lane-busy` to exercise a blocked outbound route. All 330 tests
+and the production-worker comparisons/reset checks pass. Browser verification of
+this new case remains pending: on 2026-11-30 the Computer Use native pipe was
+unavailable, including after a session reset and retry.
+
+The ninth case, **Full arrival / turnaround / departure**, now completes the
+synthetic lifecycle. Retained ground protection transfers through a curved lineup;
+the aircraft stops on the centerline before receiving separate takeoff permission.
+Runway protection persists through liftoff until the full footprint clears the
+departure end. Normal departure exits at 713.6s. Run `npm run demo:departure`,
+optionally with `-- --runway-busy` or `-- --hold-takeoff`. The suite now has 387
+passing tests, plus nine production-worker scenario checks. Browser QA remains
+pending: the native-pipe failure recurred on the 2026-11-30 retry.
+
+Next, remove the single-aircraft lifecycle restriction and add a second moving
+aircraft competing for runway and stand resources, with deterministic holds and
+release-driven progress. This advances the synthetic M4 scenario; dated Sea-Tac
+geometry, the full transition table, and remaining M0/M1 work remain separate gates.

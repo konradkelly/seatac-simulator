@@ -11,6 +11,8 @@ export interface ResourceRequest {
   endsTick: number;
   /** Conservative movement protection: block all other bookings until explicit release. */
   retainUntilReleased?: boolean;
+  /** Acquire additional resources alongside this aircraft's existing retained operation. */
+  continuesRequestId?: string;
 }
 
 export type ResourceDecision =
@@ -95,6 +97,27 @@ export class ResourceArbiter {
     for (const id of request.resourceIds) {
       if (!this.zones.has(id)) throw new Error(`Unknown resource: ${id}`);
     }
+    if (request.continuesRequestId !== undefined) {
+      const parent = [...this.reservations.values()].filter(
+        (item) =>
+          item.requestId === request.continuesRequestId &&
+          item.status === 'ACTIVE',
+      );
+      if (
+        !request.continuesRequestId ||
+        !request.retainUntilReleased ||
+        !parent.length ||
+        parent.some(
+          (item) =>
+            item.aircraftId !== request.aircraftId ||
+            item.releasePolicy !== 'EXPLICIT' ||
+            request.resourceIds.includes(item.resourceId),
+        )
+      )
+        throw new Error(
+          'Continuation requires an owned retained bundle and distinct additional resources',
+        );
+    }
   }
 
   /** Validate the entire batch before mutation, then grant each bundle all-or-nothing. */
@@ -113,6 +136,7 @@ export class ResourceArbiter {
           (reservation) =>
             (reservation.status === 'ACTIVE' ||
               reservation.status === 'SCHEDULED') &&
+            reservation.requestId !== request.continuesRequestId &&
             (request.retainUntilReleased ||
               reservation.releasePolicy === 'EXPLICIT' ||
               (request.startsTick < reservation.endsTick &&
@@ -141,6 +165,9 @@ export class ResourceArbiter {
             requestId: request.id,
             ...(request.retainUntilReleased
               ? { releasePolicy: 'EXPLICIT' as const }
+              : {}),
+            ...(request.continuesRequestId
+              ? { continuesRequestId: request.continuesRequestId }
               : {}),
           }));
         for (const reservation of granted)

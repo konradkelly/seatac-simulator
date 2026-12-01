@@ -229,6 +229,9 @@ export class RunwayCoordinator {
     if (!strip) throw new Error('Unknown physical runway');
     return structuredClone(strip);
   }
+  getPhysicalRunways(): RunwayPhysical[] {
+    return structuredClone([...this.strips.values()]);
+  }
   authorizeLanding(
     world: WorldState,
     aircraft: AircraftInstance,
@@ -299,6 +302,91 @@ export class RunwayCoordinator {
     const direction = this.directions.get(directionId);
     if (!direction) throw new Error(`Unknown runway direction: ${directionId}`);
     return this.strips.get(direction.physicalRunwayId)!.protectedZoneId;
+  }
+  authorizeDeparture(
+    world: WorldState,
+    aircraft: AircraftInstance,
+    action: 'LINE_UP' | 'TAKEOFF',
+    directionId: string,
+    entryNodeId: string,
+    requestId: string,
+    durationTicks: number,
+    emit: Emit,
+  ): void {
+    assertTickCount(durationTicks);
+    const direction = this.getDirection(directionId);
+    const strip = this.getPhysicalRunway(direction.physicalRunwayId);
+    if (
+      !durationTicks ||
+      aircraft.assignedRunwayDirectionId !== directionId ||
+      !direction.departureEntryNodeIds.includes(entryNodeId) ||
+      aircraft.phase !== (action === 'LINE_UP' ? 'HOLD_SHORT' : 'LINE_UP') ||
+      aircraft.flightMode !== 'SURFACE' ||
+      aircraft.groundSpeedMps !== 0 ||
+      aircraft.airSpeedMps !== 0 ||
+      aircraft.verticalSpeedMps !== 0 ||
+      aircraft.activeClearanceIds.length ||
+      !aircraft.activeReservationIds.some((id) => {
+        const item = world.reservations[id];
+        return (
+          item?.requestId === requestId &&
+          item.aircraftId === aircraft.id &&
+          item.resourceId === strip.protectedZoneId &&
+          item.status === 'ACTIVE' &&
+          item.releasePolicy === 'EXPLICIT' &&
+          item.startsTick <= world.tick
+        );
+      })
+    )
+      throw new Error(
+        'Departure authority requires a stopped handoff and retained runway protection',
+      );
+    const id = `runway:${action.toLowerCase()}:${aircraft.id}`;
+    world.clearances[id] = {
+      id,
+      aircraftId: aircraft.id,
+      issuedBy: 'RUNWAY',
+      action,
+      resourceId: strip.id,
+      runwayDirectionId: directionId,
+      locationNodeId: entryNodeId,
+      issuedTick: world.tick,
+      expiresTick: world.tick + durationTicks,
+      status: 'ACTIVE',
+    };
+    aircraft.activeClearanceIds.push(id);
+    emit({
+      type: action === 'LINE_UP' ? 'LINEUP_CLEARED' : 'TAKEOFF_CLEARED',
+      aircraftId: aircraft.id,
+      resourceId: strip.id,
+    });
+  }
+  hasDepartureClearance(
+    world: WorldState,
+    aircraft: AircraftInstance,
+    action: 'LINE_UP' | 'TAKEOFF',
+    directionId: string,
+    entryNodeId: string,
+  ): boolean {
+    const direction = this.getDirection(directionId);
+    return (
+      aircraft.assignedRunwayDirectionId === directionId &&
+      direction.departureEntryNodeIds.includes(entryNodeId) &&
+      aircraft.activeClearanceIds.some((id) => {
+        const item = world.clearances[id];
+        return (
+          item?.aircraftId === aircraft.id &&
+          item.action === action &&
+          item.issuedBy === 'RUNWAY' &&
+          item.status === 'ACTIVE' &&
+          item.resourceId === direction.physicalRunwayId &&
+          item.runwayDirectionId === directionId &&
+          item.locationNodeId === entryNodeId &&
+          item.issuedTick <= world.tick &&
+          world.tick < item.expiresTick
+        );
+      })
+    );
   }
   getCrossing(
     id: string,

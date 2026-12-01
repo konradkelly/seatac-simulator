@@ -8,6 +8,8 @@ import { createCurvedSurfaceConfig } from '../dist/packages/simulation/src/debug
 import { createSyntheticArrivalConfig } from '../dist/packages/simulation/src/synthetic-arrival.js';
 import { createSyntheticArrivalToStandConfig } from '../dist/packages/simulation/src/synthetic-arrival-stand.js';
 import { createSyntheticTurnaroundConfig } from '../dist/packages/simulation/src/synthetic-turnaround.js';
+import { createSyntheticDepartureGroundConfig } from '../dist/packages/simulation/src/synthetic-departure-ground.js';
+import { createSyntheticDepartureConfig } from '../dist/packages/simulation/src/synthetic-departure.js';
 import {
   createRunwayCrossingConfig,
   scheduleRunwayCrossingDemo,
@@ -29,7 +31,7 @@ await import(${JSON.stringify(entry)});`;
 const worker = new Worker(
   new URL(`data:text/javascript,${encodeURIComponent(bridge)}`),
 );
-const replies = on(worker, 'message', { signal: AbortSignal.timeout(10000) });
+const replies = on(worker, 'message', { signal: AbortSignal.timeout(20000) });
 async function next() {
   const result = await replies.next();
   assert.ok(!result.done, 'Worker transport ended unexpectedly');
@@ -175,8 +177,58 @@ try {
     undefined,
   );
   assert.deepEqual(turnaroundReset.snapshot.state.reservations, {});
+  const outbound = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-TAXI-OUT-01',
+  });
+  assert.equal(outbound.snapshot.durationTicks, 9000);
+  let held;
+  for (let index = 0; index < 650; index++)
+    held = await command({ kind: 'STEP', ticks: 10 });
+  const outboundReference = new SimulationEngine(
+    createSyntheticDepartureGroundConfig(),
+  );
+  outboundReference.stepTicks(6500);
+  assert.equal(held.snapshot.state.aircraft.SIM101.phase, 'HOLD_SHORT');
+  assert.deepEqual(held.snapshot.state, outboundReference.getState());
+  const outboundReset = await command({ kind: 'RESET' });
+  assert.equal(outboundReset.snapshot.state.tick, 0);
+  assert.equal(
+    outboundReset.snapshot.state.scenarioId,
+    'SYNTHETIC-TAXI-OUT-01',
+  );
+  assert.deepEqual(outboundReset.snapshot.state.reservations, {});
+  const departure = await command({
+    kind: 'LOAD_SCENARIO',
+    scenarioId: 'SYNTHETIC-DEPARTURE-01',
+  });
+  assert.equal(departure.snapshot.durationTicks, 9000);
+  const departureReference = new SimulationEngine(
+    createSyntheticDepartureConfig(),
+  );
+  let departed;
+  for (let index = 0; index < 720; index++) {
+    departed = await command({ kind: 'STEP', ticks: 10 });
+    departureReference.stepTicks(10);
+    if ([600, 635, 675, 690].includes(index + 1))
+      assert.deepEqual(departed.snapshot.state, departureReference.getState());
+  }
+  assert.equal(departed.snapshot.state.aircraft.SIM101.phase, 'EXITED');
+  assert.deepEqual(
+    departed.snapshot.state.aircraft.SIM101.activeReservationIds,
+    [],
+  );
+  assert.deepEqual(departed.snapshot.state, departureReference.getState());
+  const departureReset = await command({ kind: 'RESET' });
+  assert.equal(departureReset.snapshot.state.tick, 0);
+  assert.equal(
+    departureReset.snapshot.state.scenarioId,
+    'SYNTHETIC-DEPARTURE-01',
+  );
+  assert.deepEqual(departureReset.snapshot.state.clearances, {});
+  assert.deepEqual(departureReset.snapshot.state.reservations, {});
   console.log(
-    'Built worker smoke check passed: clock controls, seven scenarios, manual requests, landing, parking, turnaround/pushback completion, and reset.',
+    'Built worker smoke check passed: clock controls, nine scenarios, manual requests, landing, parking, turnaround/pushback, taxi-out, lineup/takeoff/climb, and reset.',
   );
 } finally {
   await replies.return();

@@ -18,6 +18,12 @@ import { ArrivalGroundController } from './arrival-ground.js';
 import type { ArrivalGroundConfiguration } from './arrival-ground.js';
 import { TurnaroundPushbackController } from './turnaround-pushback.js';
 import type { TurnaroundPushbackConfiguration } from './turnaround-pushback.js';
+import { DepartureGroundController } from './departure-ground.js';
+import type { DepartureGroundConfiguration } from './departure-ground.js';
+import {
+  DepartureController,
+  type DepartureConfiguration,
+} from './departure.js';
 
 export interface EngineConfiguration {
   scenarioId: string;
@@ -29,6 +35,8 @@ export interface EngineConfiguration {
   arrival?: ArrivalConfiguration;
   arrivalGround?: ArrivalGroundConfiguration;
   turnaroundPushback?: TurnaroundPushbackConfiguration;
+  departureGround?: DepartureGroundConfiguration;
+  departure?: DepartureConfiguration;
 }
 
 export interface QueuedResourceRequest {
@@ -73,6 +81,8 @@ export class SimulationEngine {
   private readonly arrival: ArrivalController | undefined;
   private readonly arrivalGround: ArrivalGroundController | undefined;
   private readonly turnaroundPushback: TurnaroundPushbackController | undefined;
+  private readonly departureGround: DepartureGroundController | undefined;
+  private readonly departure: DepartureController | undefined;
 
   constructor(config: EngineConfiguration) {
     if (!config.scenarioId || !config.airportDatasetId) {
@@ -146,6 +156,32 @@ export class SimulationEngine {
           config.runways!.physicalRunways,
         )
       : undefined;
+    if (config.departureGround && !config.turnaroundPushback)
+      throw new Error('Departure ground handoff requires turnaround/pushback');
+    this.departureGround = config.departureGround
+      ? new DepartureGroundController(
+          config.departureGround,
+          config.arrival!,
+          config.turnaroundPushback!,
+          config.surface!,
+          config.conflictZones ?? [],
+          config.runways!,
+        )
+      : undefined;
+    if (config.departure && !config.departureGround)
+      throw new Error(
+        'Runway departure requires a protected departure ground handoff',
+      );
+    this.departure = config.departure
+      ? new DepartureController(
+          config.departure,
+          config.arrival!,
+          config.departureGround!,
+          config.surface!,
+          config.conflictZones ?? [],
+          this.runway!,
+        )
+      : undefined;
   }
 
   get tick(): number {
@@ -181,7 +217,9 @@ export class SimulationEngine {
       request.id.startsWith('surface:') ||
       request.id.startsWith('arrival:') ||
       request.id.startsWith('arrival-ground:') ||
-      request.id.startsWith('pushback:')
+      request.id.startsWith('pushback:') ||
+      request.id.startsWith('departure-ground:') ||
+      request.id.startsWith('departure:')
     )
       throw new Error('The controller request namespace is reserved');
     assertTickCount(tick);
@@ -309,6 +347,12 @@ export class SimulationEngine {
       this.turnaroundPushback?.move(this.world, this.arbiter, (event) =>
         this.emit(event),
       );
+      this.departureGround?.move(this.world, this.arbiter, (event) =>
+        this.emit(event),
+      );
+      this.departure?.move(this.world, this.arbiter, (event) =>
+        this.emit(event),
+      );
       if (this.surface || this.arrival) this.syncReservations();
       while (this.pending[0] && this.pending[0].tick <= this.world.tick) {
         const scheduled = this.pending.shift()!;
@@ -415,7 +459,26 @@ export class SimulationEngine {
       ...(this.turnaroundPushback?.prepare(this.world, (event) =>
         this.emit(event),
       ) ?? []),
+      ...(this.departureGround?.prepare(this.world, (event) =>
+        this.emit(event),
+      ) ?? []),
+      ...(this.departure?.prepare(this.world, (event) => this.emit(event)) ??
+        []),
     ])) {
+      if (this.departure?.ownsRequest(decision.requestId)) {
+        this.syncReservations();
+        this.departure.accept(this.world, decision, (event) =>
+          this.emit(event),
+        );
+        continue;
+      }
+      if (this.departureGround?.ownsRequest(decision.requestId)) {
+        this.syncReservations();
+        this.departureGround.accept(this.world, decision, (event) =>
+          this.emit(event),
+        );
+        continue;
+      }
       if (this.turnaroundPushback?.ownsRequest(decision.requestId)) {
         this.syncReservations();
         this.turnaroundPushback.accept(this.world, decision, (event) =>

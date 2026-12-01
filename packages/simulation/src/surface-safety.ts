@@ -5,6 +5,53 @@ import type {
 } from '../../../src/contracts.js';
 import { describeTaxiEdge } from './taxi-path.js';
 
+export interface SurfaceBounds {
+  minEastM: number;
+  maxEastM: number;
+  minNorthM: number;
+  maxNorthM: number;
+}
+
+/** Full-circle arc bounds deliberately overestimate the swept lane area. */
+export function taxiEdgesBounds(edges: readonly TaxiEdge[]): SurfaceBounds {
+  if (!edges.length) throw new Error('Cannot bound an empty surface path');
+  const bounds = edges.map((edge) => {
+    const leg = describeTaxiEdge(edge);
+    return leg.arc
+      ? {
+          minEastM: leg.arc.center.eastM - leg.arc.radiusM,
+          maxEastM: leg.arc.center.eastM + leg.arc.radiusM,
+          minNorthM: leg.arc.center.northM - leg.arc.radiusM,
+          maxNorthM: leg.arc.center.northM + leg.arc.radiusM,
+        }
+      : {
+          minEastM: Math.min(leg.start.eastM, leg.end.eastM),
+          maxEastM: Math.max(leg.start.eastM, leg.end.eastM),
+          minNorthM: Math.min(leg.start.northM, leg.end.northM),
+          maxNorthM: Math.max(leg.start.northM, leg.end.northM),
+        };
+  });
+  return {
+    minEastM: Math.min(...bounds.map((item) => item.minEastM)),
+    maxEastM: Math.max(...bounds.map((item) => item.maxEastM)),
+    minNorthM: Math.min(...bounds.map((item) => item.minNorthM)),
+    maxNorthM: Math.max(...bounds.map((item) => item.maxNorthM)),
+  };
+}
+
+export function boundsAreSeparated(
+  a: SurfaceBounds,
+  b: SurfaceBounds,
+  marginM: number,
+): boolean {
+  return (
+    a.maxEastM + marginM < b.minEastM ||
+    a.minEastM - marginM > b.maxEastM ||
+    a.maxNorthM + marginM < b.minNorthM ||
+    a.minNorthM - marginM > b.maxNorthM
+  );
+}
+
 /** Conservative infinite-strip test, including a full aircraft bounding circle. */
 export function assertOutsideRunways(
   edges: readonly TaxiEdge[],

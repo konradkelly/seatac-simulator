@@ -88,6 +88,16 @@ These are deliberately different objects:
 - **Route**: intended path, derived from valid geometry. It does not confer authority or guarantee that physical space will be free.
 - **Clearance**: controller-issued scope for one aircraft and permitted action (e.g. taxi within area, cross runway 16C at specified entry, line up, take off, land); records issuance, scope, expiry and revocation.
 - **Reservation**: a scheduled or immediate claim on a _conflict resource_ with start/end ticks and status, used to arbitrate incompatible movement.
+
+The synthetic departure handoff supports an explicit `continuesRequestId`: a new
+retained bundle can acquire distinct resources while the same aircraft still owns
+its nominated active retained parent bundle. Only that parent is exempt from
+conflict checking; other operations, including independent requests for the same
+aircraft, still compete normally. This is one continuing movement with overlapping
+protection during controller handoff, not permission to enter a runway. The prior
+claims are released only after the full footprint and remaining route clear their
+protected envelope.
+
 - **Motion intent**: desired next speed/waypoint, subject to clearance and reservation constraints; not a position update.
 
 Example crossing transaction:
@@ -121,6 +131,17 @@ No clearance may be inferred from the existence of the planned route. No protect
 - Arrival sequencing allocates proposed runway landing windows and checks separation policy **before** authorizing touchdown, then runway occupancy must still be valid.
 - A go-around transitions from approach/final to a separate escape/reattempt trajectory; it does not merely restart an animation.
 - Initial version must explicitly label approach and separation behavior as simplified—not a reproduction of a current published STAR or ILS procedure.
+
+The implemented synthetic departure continues from the retained taxi hold. Runway
+control first grants `LINE_UP`, scoped to the physical strip, departure direction,
+and entry node. The aircraft follows the validated connector and stops aligned;
+ground protection releases only when the full footprint and remaining straight
+departure path are clear. Separate `TAKEOFF` authority then permits the roll.
+The still-air model uses configured acceleration and liftoff speed, smooth rotation,
+and continuous altitude/vertical speed through the initial climb. Runway occupancy
+persists until the full bounding-circle footprint passes the departure end, even
+after liftoff. Resource estimates cannot expire an occupied runway. The model has
+no wake-separation policy, wind, engine-out, or rejected-takeoff procedure yet.
 
 ## 8. Atomic allocation and deadlock policy
 
