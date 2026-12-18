@@ -132,6 +132,16 @@ No clearance may be inferred from the existence of the planned route. No protect
 - A go-around transitions from approach/final to a separate escape/reattempt trajectory; it does not merely restart an animation.
 - Initial version must explicitly label approach and separation behavior as simplified—not a reproduction of a current published STAR or ILS procedure.
 
+The implemented synthetic sequencing uses two logical conflict zones. `APPROACH_FIX`
+covers the fix and its holding pattern, so one aircraft at a time may be there; a
+flight that is due while it is taken enters later. `RUNWAY_EXIT_HOLD` covers the
+place where an arrival stops after leaving the runway. Landing permission requires
+the physical runway and that exit hold together, in one atomic bundle, so an aircraft
+never lands without somewhere to stop. If either is taken, the aircraft flies a
+racetrack lap lasting a whole number of ticks back to the fix and asks again. The
+fix is released once the next aircraft could enter with the configured spacing, and
+the exit hold once the full footprint reaches the ramp boundary.
+
 The implemented synthetic departure continues from the retained taxi hold. Runway
 control first grants `LINE_UP`, scoped to the physical strip, departure direction,
 and entry node. The aircraft follows the validated connector and stops aligned;

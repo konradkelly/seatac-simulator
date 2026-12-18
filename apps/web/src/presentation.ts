@@ -1,9 +1,13 @@
 import type {
+  AircraftInstance,
   DomainEvent,
   FlightPhase,
   WaitReason,
 } from '../../../src/contracts.js';
 import type { RunwayConfiguration } from '../../../packages/simulation/src/runway.js';
+import type { EngineConfiguration } from '../../../packages/simulation/src/engine.js';
+import { getFlights } from '../../../packages/simulation/src/flights.js';
+import type { FlightConfiguration } from '../../../packages/simulation/src/flights.js';
 
 export const waitLabels: Record<WaitReason, string> = {
   NONE: 'Following the assigned taxi route.',
@@ -18,6 +22,10 @@ export const waitLabels: Record<WaitReason, string> = {
 };
 const eventLabels: Record<string, string> = {
   AIRCRAFT_HOLDING: 'Holding',
+  ARRIVAL_ENTERED: 'Entered at the approach fix',
+  ARRIVAL_ENTRY_DELAYED: 'Entry delayed',
+  ARRIVAL_HOLDING_STARTED: 'Entered the holding pattern',
+  ARRIVAL_HOLDING_COMPLETED: 'Left the holding pattern',
   TAXI_CLEARANCE_ISSUED: 'Taxi clearance issued',
   TAXI_STARTED: 'Taxi started',
   RESERVATION_GRANTED: 'Resource reserved',
@@ -103,12 +111,203 @@ export function resourceLabel(
   if (strip) return `Runway ${strip.directionIds.join(' / ')}`;
   if (runways?.crossings.some((item) => item.conflictZoneId === id))
     return 'Runway crossing';
-  if (id === 'ARRIVAL_TAXILANE') return 'Arrival taxi lane';
-  if (id === 'ARRIVAL_RAMP_LANE') return 'Ramp lead-in lane';
-  if (id === 'DEPARTURE_RAMP_LANE') return 'Outbound ramp lane';
-  if (id === 'DEPARTURE_TAXILANE') return 'Outbound taxi lane';
-  if (id === 'DEPARTURE_HOLD') return 'Departure runway hold';
-  if (id === 'PUSHBACK_CORRIDOR_A1') return 'DEMO-A1 pushback corridor';
-  if (id === 'ARRIVAL_STAND_A1' || id === 'DEMO-A1') return 'Stand DEMO-A1';
-  return id === 'DEMO_INTERSECTION' ? 'Shared taxi intersection' : id;
+  const standNumber = /^(?:ARRIVAL_STAND_|DEMO-)(A\d+)$/.exec(id)?.[1];
+  if (standNumber) return `Stand DEMO-${standNumber}`;
+  const corridor = /^PUSHBACK_CORRIDOR_(A\d+)$/.exec(id)?.[1];
+  if (corridor) return `DEMO-${corridor} pushback corridor`;
+  return resourceLabels[id] ?? id;
+}
+const resourceLabels: Record<string, string> = {
+  APPROACH_FIX_19: 'Approach fix and holding pattern',
+  RUNWAY_EXIT_HOLD: 'Runway exit hold',
+  ARRIVAL_TAXILANE: 'Arrival taxi lane',
+  ARRIVAL_RAMP_LANE: 'Ramp lead-in lane',
+  DEPARTURE_RAMP_LANE: 'Outbound ramp lane',
+  DEPARTURE_TAXILANE: 'Outbound taxi lane',
+  DEPARTURE_HOLD: 'Departure runway hold',
+  DEMO_INTERSECTION: 'Shared taxi intersection',
+};
+
+/** Distinct hues assigned by scenario order, so each aircraft keeps its color everywhere. */
+const aircraftColors = [
+  '#65dfcd',
+  '#f5bf75',
+  '#b9a5ff',
+  '#7fbcff',
+  '#ff9fb6',
+  '#b9e07f',
+];
+/** Scripted bookings and system events, which are not aircraft. */
+export const neutralColor = '#9db3c1';
+export interface RosterEntry {
+  id: string;
+  callsign: string;
+  color: string;
+  entryTick: number;
+}
+/** Everyone expected in the scenario, including flights that have not entered yet. */
+export function getRoster(config: EngineConfiguration): RosterEntry[] {
+  return [
+    ...(config.surface?.journeys ?? []).map((item) => ({
+      id: item.aircraftId,
+      callsign: item.callsign,
+      entryTick: 0,
+    })),
+    ...getFlights(config).map(({ arrival }) => ({
+      id: arrival.aircraftId,
+      callsign: arrival.callsign,
+      entryTick: arrival.sequencing?.entryTick ?? 0,
+    })),
+  ].map((item, index) => ({
+    ...item,
+    color: aircraftColors[index % aircraftColors.length]!,
+  }));
+}
+export function colorOf(
+  roster: readonly RosterEntry[],
+  id: string | undefined,
+): string {
+  return roster.find((item) => item.id === id)?.color ?? neutralColor;
+}
+
+const stages: readonly { label: string; phases: readonly FlightPhase[] }[] = [
+  {
+    label: 'Approach',
+    phases: ['SPAWNING_INBOUND', 'ARRIVAL_SEQUENCING', 'APPROACH', 'FINAL'],
+  },
+  { label: 'Landing', phases: ['FLARE', 'ROLLOUT', 'RUNWAY_EXIT'] },
+  { label: 'Taxi in', phases: ['TAXI_IN', 'RAMP_IN'] },
+  { label: 'Stand', phases: ['AT_STAND', 'TURNAROUND', 'READY_FOR_PUSHBACK'] },
+  {
+    label: 'Taxi out',
+    phases: ['PUSHBACK', 'RAMP_OUT', 'TAXI_OUT', 'HOLD_SHORT'],
+  },
+  { label: 'Takeoff', phases: ['LINE_UP', 'TAKEOFF_ROLL', 'INITIAL_CLIMB'] },
+];
+/** Lifecycle position among the stages this flight actually models. */
+export function flightProgress(
+  flight: FlightConfiguration,
+  phase: FlightPhase | undefined,
+): { labels: string[]; current: number } {
+  const count = flight.departure
+    ? 6
+    : flight.turnaroundPushback
+      ? 5
+      : flight.arrivalGround
+        ? 4
+        : 3;
+  return {
+    labels: stages.slice(0, count).map((stage) => stage.label),
+    current:
+      phase === undefined
+        ? -1
+        : phase === 'EXITED'
+          ? count
+          : stages.findIndex((stage) => stage.phases.includes(phase)),
+  };
+}
+
+/** Waiting on a controller or another aircraft, rather than on its own services. */
+export function isHolding(aircraft: AircraftInstance): boolean {
+  return (
+    aircraft.phase !== 'EXITED' &&
+    aircraft.phase !== 'GO_AROUND' &&
+    aircraft.waitReason !== 'NONE' &&
+    aircraft.waitReason !== 'SERVICE_INCOMPLETE'
+  );
+}
+
+/** A few words for map labels and list rows. */
+export function shortStatus(aircraft: AircraftInstance): string {
+  if (aircraft.phase === 'ARRIVAL_SEQUENCING') return 'Holding pattern';
+  if (aircraft.phase === 'TURNAROUND') return 'Servicing';
+  if (aircraft.phase === 'EXITED') return 'Departed';
+  if (
+    (aircraft.phase === 'TAXI_IN' || aircraft.phase === 'TAXI_OUT') &&
+    isHolding(aircraft)
+  )
+    return 'Waiting to taxi';
+  return phaseLabel(aircraft.phase);
+}
+
+/** One sentence on what the aircraft is doing, or what it is waiting for. */
+export function statusText(
+  aircraft: AircraftInstance,
+  flight: FlightConfiguration | undefined,
+): string {
+  const { phase, waitReason } = aircraft;
+  const waitingForClearance = waitReason === 'CLEARANCE_REQUIRED';
+  if (!flight)
+    return phase === 'HOLD_SHORT' && waitReason === 'NONE'
+      ? 'Waiting to evaluate taxi permission at the next tick.'
+      : waitLabels[waitReason];
+  const stand = aircraft.assignedStandId;
+  const runway = aircraft.assignedRunwayDirectionId;
+  switch (phase) {
+    case 'ARRIVAL_SEQUENCING':
+      return 'Flying the holding pattern until the runway and its exit are free. The next landing decision is made back at the approach fix.';
+    case 'GO_AROUND':
+      return 'Climbing away because the runway is unavailable.';
+    case 'TAXI_IN':
+      if (!flight.arrivalGround)
+        return 'Stopped clear of the runway. This scenario ends before the stand.';
+      if (waitReason === 'STAND_UNAVAILABLE')
+        return `Stopped clear of the runway. Stand ${flight.arrivalGround.stand.id} is still occupied.`;
+      return waitReason === 'NONE'
+        ? 'Taxiing to the ramp boundary under ground control.'
+        : waitLabels[waitReason];
+    case 'RAMP_IN':
+      return waitingForClearance
+        ? 'Stopped at the ramp boundary, waiting for ramp permission.'
+        : `Following the ramp lead-in to ${stand}.`;
+    case 'AT_STAND':
+      return `Parked at ${stand}. The stand remains occupied.`;
+    case 'TURNAROUND':
+      return 'Parked while the required service tasks finish.';
+    case 'READY_FOR_PUSHBACK':
+      if (aircraft.pushbackStatus === 'ATTACHED')
+        return 'Tug connected. Completing checks before reversing.';
+      return waitReason === 'PUSHBACK_BLOCKED'
+        ? 'Ready for departure; the pushback corridor or lanes are occupied.'
+        : 'All services complete. Waiting for ramp pushback permission.';
+    case 'PUSHBACK':
+      return aircraft.pushbackStatus === 'DISCONNECTING'
+        ? 'Stopped at the pushback endpoint. Disconnecting the tug.'
+        : 'Reversing along the protected pushback path.';
+    case 'RAMP_OUT':
+      if (!flight.departureGround)
+        return 'Pushback complete. Stopped at the taxi-ready position; this scenario ends here.';
+      if (waitReason === 'TAXI_SEGMENT_BUSY')
+        return 'Outbound route occupied. Holding at the protected pushback endpoint.';
+      return waitingForClearance
+        ? 'Waiting for ramp permission to leave the pushback endpoint.'
+        : 'Following the outbound ramp route.';
+    case 'TAXI_OUT':
+      return waitingForClearance
+        ? 'Stopped at the ramp boundary, waiting for ground taxi clearance.'
+        : 'Taxiing to the runway hold under ground control.';
+    case 'HOLD_SHORT':
+      return `Holding short of runway ${runway}. Line-up and takeoff permission have not been issued.`;
+    case 'LINE_UP':
+      return waitingForClearance
+        ? 'Lined up and stopped. Waiting for separate takeoff permission; the runway remains protected.'
+        : 'Entering the runway under line-up permission. Takeoff is not yet authorized.';
+    case 'TAKEOFF_ROLL':
+      return 'Takeoff cleared. Accelerating along the runway centerline.';
+    case 'INITIAL_CLIMB':
+      return aircraft.activeReservationIds.length
+        ? 'Climbing out. Runway protection remains held until the full aircraft clears the departure end.'
+        : 'Climbing beyond the runway. Runway protection has been released.';
+    case 'EXITED':
+      return 'Flight complete. The aircraft has left the modeled area.';
+    default:
+      return `${phaseLabel(phase)} on the modeled arrival path to runway ${runway}.`;
+  }
+}
+
+/** Why an expected flight is not on the map yet. */
+export function inboundText(entry: RosterEntry, tick: number): string {
+  return tick < entry.entryTick || tick === 0
+    ? `Due ${elapsed(entry.entryTick)}`
+    : 'Entry delayed: approach fix occupied';
 }

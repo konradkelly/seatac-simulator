@@ -20,6 +20,13 @@ export {
   getDebugScenario,
 } from './debug-scenarios.js';
 export { RunwayCoordinator } from './runway.js';
+export { getFlights } from './flights.js';
+export type { FlightConfiguration, FlightScenario } from './flights.js';
+export type {
+  ArrivalConfiguration,
+  ArrivalSequencingConfiguration,
+} from './arrival.js';
+export { createSyntheticTrafficConfig } from './synthetic-traffic.js';
 export { createSyntheticArrivalToStandConfig } from './synthetic-arrival-stand.js';
 export type { ArrivalGroundConfiguration } from './arrival-ground.js';
 export type { DepartureGroundConfiguration } from './departure-ground.js';

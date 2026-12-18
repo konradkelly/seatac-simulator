@@ -105,7 +105,9 @@ export type ConflictZoneKind =
   | 'TAXI_INTERSECTION'
   | 'TAXILANE'
   | 'STAND_CLEARANCE'
-  | 'PUSHBACK_CORRIDOR';
+  | 'PUSHBACK_CORRIDOR'
+  | 'APPROACH_FIX'
+  | 'RUNWAY_EXIT_HOLD';
 
 export interface ConflictZone {
   id: Id;

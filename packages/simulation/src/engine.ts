@@ -12,31 +12,16 @@ import { SurfaceController } from './surface.js';
 import type { SurfaceScenario } from './surface.js';
 import { RunwayCoordinator } from './runway.js';
 import type { CrossingRequest, RunwayConfiguration } from './runway.js';
-import { ArrivalController } from './arrival.js';
-import type { ArrivalConfiguration } from './arrival.js';
-import { ArrivalGroundController } from './arrival-ground.js';
-import type { ArrivalGroundConfiguration } from './arrival-ground.js';
-import { TurnaroundPushbackController } from './turnaround-pushback.js';
-import type { TurnaroundPushbackConfiguration } from './turnaround-pushback.js';
-import { DepartureGroundController } from './departure-ground.js';
-import type { DepartureGroundConfiguration } from './departure-ground.js';
-import {
-  DepartureController,
-  type DepartureConfiguration,
-} from './departure.js';
+import { createFlights } from './flights.js';
+import type { Flight, FlightScenario } from './flights.js';
 
-export interface EngineConfiguration {
+export interface EngineConfiguration extends FlightScenario {
   scenarioId: string;
   airportDatasetId: string;
   seed: number;
   conflictZones?: readonly ConflictZone[];
   surface?: SurfaceScenario;
   runways?: RunwayConfiguration;
-  arrival?: ArrivalConfiguration;
-  arrivalGround?: ArrivalGroundConfiguration;
-  turnaroundPushback?: TurnaroundPushbackConfiguration;
-  departureGround?: DepartureGroundConfiguration;
-  departure?: DepartureConfiguration;
 }
 
 export interface QueuedResourceRequest {
@@ -64,7 +49,7 @@ interface ScheduledEvent {
   event: EventInput;
 }
 
-/** Authoritative fixed-step timeline, resource coordination, and optional synthetic surface motion. */
+/** Authoritative fixed-step timeline, resource coordination, and optional synthetic traffic. */
 export class SimulationEngine {
   private readonly clock = new SimulationClock();
   private readonly random: SeededRandom;
@@ -78,11 +63,7 @@ export class SimulationEngine {
   private readonly resourceRequestIds = new Set<string>();
   private readonly surface: SurfaceController | undefined;
   private readonly runway: RunwayCoordinator | undefined;
-  private readonly arrival: ArrivalController | undefined;
-  private readonly arrivalGround: ArrivalGroundController | undefined;
-  private readonly turnaroundPushback: TurnaroundPushbackController | undefined;
-  private readonly departureGround: DepartureGroundController | undefined;
-  private readonly departure: DepartureController | undefined;
+  private readonly flights: readonly Flight[];
 
   constructor(config: EngineConfiguration) {
     if (!config.scenarioId || !config.airportDatasetId) {
@@ -117,71 +98,7 @@ export class SimulationEngine {
           this.runway,
         )
       : undefined;
-    if (config.arrival && !this.runway)
-      throw new Error('Arrival needs runway configuration');
-    if (config.arrival && config.surface?.journeys.length)
-      throw new Error(
-        'Arrival slice currently requires isolated surface traffic',
-      );
-    this.arrival = config.arrival
-      ? new ArrivalController(config.arrival, this.runway!, this.world)
-      : undefined;
-    if (
-      config.arrivalGround &&
-      (!config.arrival || !config.surface || !config.runways)
-    )
-      throw new Error(
-        'Arrival ground handoff needs an arrival, surface graph, and runways',
-      );
-    this.arrivalGround = config.arrivalGround
-      ? new ArrivalGroundController(
-          config.arrivalGround,
-          config.arrival!,
-          config.surface!,
-          config.conflictZones ?? [],
-          config.runways!.physicalRunways,
-        )
-      : undefined;
-    if (config.turnaroundPushback && !config.arrivalGround)
-      throw new Error(
-        'Turnaround/pushback requires an arrival-to-stand handoff',
-      );
-    this.turnaroundPushback = config.turnaroundPushback
-      ? new TurnaroundPushbackController(
-          config.turnaroundPushback,
-          config.arrival!,
-          config.arrivalGround!,
-          config.surface!,
-          config.conflictZones ?? [],
-          config.runways!.physicalRunways,
-        )
-      : undefined;
-    if (config.departureGround && !config.turnaroundPushback)
-      throw new Error('Departure ground handoff requires turnaround/pushback');
-    this.departureGround = config.departureGround
-      ? new DepartureGroundController(
-          config.departureGround,
-          config.arrival!,
-          config.turnaroundPushback!,
-          config.surface!,
-          config.conflictZones ?? [],
-          config.runways!,
-        )
-      : undefined;
-    if (config.departure && !config.departureGround)
-      throw new Error(
-        'Runway departure requires a protected departure ground handoff',
-      );
-    this.departure = config.departure
-      ? new DepartureController(
-          config.departure,
-          config.arrival!,
-          config.departureGround!,
-          config.surface!,
-          config.conflictZones ?? [],
-          this.runway!,
-        )
-      : undefined;
+    this.flights = createFlights(config, this.runway, this.world);
   }
 
   get tick(): number {
@@ -340,20 +257,9 @@ export class SimulationEngine {
       this.world.tick += 1;
       this.processResources();
       this.surface?.move(this.world, this.arbiter, (event) => this.emit(event));
-      this.arrival?.move(this.world, this.arbiter, (event) => this.emit(event));
-      this.arrivalGround?.move(this.world, this.arbiter, (event) =>
-        this.emit(event),
-      );
-      this.turnaroundPushback?.move(this.world, this.arbiter, (event) =>
-        this.emit(event),
-      );
-      this.departureGround?.move(this.world, this.arbiter, (event) =>
-        this.emit(event),
-      );
-      this.departure?.move(this.world, this.arbiter, (event) =>
-        this.emit(event),
-      );
-      if (this.surface || this.arrival) this.syncReservations();
+      for (const flight of this.flights)
+        flight.move(this.world, this.arbiter, (event) => this.emit(event));
+      if (this.surface || this.flights.length) this.syncReservations();
       while (this.pending[0] && this.pending[0].tick <= this.world.tick) {
         const scheduled = this.pending.shift()!;
         this.emit(scheduled.event);
@@ -452,49 +358,16 @@ export class SimulationEngine {
     for (const decision of this.arbiter.reserveBatch([
       ...eligible,
       ...surfaceRequests,
-      ...(this.arrival?.prepare(this.world) ?? []),
-      ...(this.arrivalGround?.prepare(this.world, (event) =>
-        this.emit(event),
-      ) ?? []),
-      ...(this.turnaroundPushback?.prepare(this.world, (event) =>
-        this.emit(event),
-      ) ?? []),
-      ...(this.departureGround?.prepare(this.world, (event) =>
-        this.emit(event),
-      ) ?? []),
-      ...(this.departure?.prepare(this.world, (event) => this.emit(event)) ??
-        []),
+      ...this.flights.flatMap((flight) =>
+        flight.prepare(this.world, (event) => this.emit(event)),
+      ),
     ])) {
-      if (this.departure?.ownsRequest(decision.requestId)) {
+      const flight = this.flights.find((item) =>
+        item.ownsRequest(decision.requestId),
+      );
+      if (flight) {
         this.syncReservations();
-        this.departure.accept(this.world, decision, (event) =>
-          this.emit(event),
-        );
-        continue;
-      }
-      if (this.departureGround?.ownsRequest(decision.requestId)) {
-        this.syncReservations();
-        this.departureGround.accept(this.world, decision, (event) =>
-          this.emit(event),
-        );
-        continue;
-      }
-      if (this.turnaroundPushback?.ownsRequest(decision.requestId)) {
-        this.syncReservations();
-        this.turnaroundPushback.accept(this.world, decision, (event) =>
-          this.emit(event),
-        );
-        continue;
-      }
-      if (this.arrivalGround?.ownsRequest(decision.requestId)) {
-        this.syncReservations();
-        this.arrivalGround.accept(this.world, decision, (event) =>
-          this.emit(event),
-        );
-        continue;
-      }
-      if (this.arrival?.ownsRequest(decision.requestId)) {
-        this.arrival.accept(this.world, decision, (event) => this.emit(event));
+        flight.accept(this.world, decision, (event) => this.emit(event));
         continue;
       }
       if (this.surface?.ownsRequest(decision.requestId)) {

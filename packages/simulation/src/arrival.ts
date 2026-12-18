@@ -1,4 +1,5 @@
 import type {
+  AircraftInstance,
   AircraftType,
   DomainEvent,
   EnuPointM,
@@ -9,6 +10,7 @@ import type {
 import type { ResourceDecision, ResourceRequest } from './resources.js';
 import type { RunwayCoordinator } from './runway.js';
 import { ResourceArbiter } from './resources.js';
+import { assertTickCount } from './clock.js';
 import { TaxiPath, distance, headingDifference } from './taxi-path.js';
 
 type Emit = (event: Omit<DomainEvent, 'id' | 'tick' | 'sequence'>) => void;
@@ -24,6 +26,20 @@ export interface ArrivalConfiguration {
   flareSeconds: number;
   goAround: { straightClimbSeconds: number; bankAngleRad: number };
   exitEdges: readonly TaxiEdge[];
+  /** Needed to share the runway with other flights. Without it, a busy runway means go-around. */
+  sequencing?: ArrivalSequencingConfiguration;
+}
+export interface ArrivalSequencingConfiguration {
+  /** Earliest airspace entry; an occupied approach fix delays it further. */
+  entryTick: number;
+  /** Held from entry until this aircraft is spaced clear of the holding pattern. */
+  approachZoneId: string;
+  /** Where the aircraft stops after landing; held until it has taxied clear. */
+  exitHoldZoneId: string;
+  /** Minimum straight time between the holding pattern's two half-turns. */
+  holdingLegSeconds: number;
+  /** Distance beyond the pattern's reach before a following arrival may enter. */
+  separationM: number;
 }
 
 /** Coordinated-turn approximation in still air; not an aircraft dynamics model. */
@@ -53,6 +69,17 @@ export class ArrivalController {
   private denied = false;
   private done = false;
   private vacated = false;
+  private readonly sequencing: ArrivalSequencingConfiguration | undefined;
+  private readonly routeId: string;
+  private readonly landRequestId: string;
+  private readonly enterRequestId: string;
+  private readonly holdingLapTicks: number = 0;
+  private entered = false;
+  private entryDelayed = false;
+  private approachReleased = false;
+  /** Tick at which the aircraft is, or will next be, exactly at the approach fix. */
+  private fixTick = 0;
+  private holdingSinceTick: number | undefined;
 
   constructor(
     config: ArrivalConfiguration,
@@ -209,13 +236,46 @@ export class ArrivalController {
       ) + 10;
     if (!Number.isSafeInteger(this.durationTicks))
       throw new Error('Invalid arrival time horizon');
-    const routeId = `arrival:exit:${config.aircraftId}`;
-    world.routes[routeId] = {
-      id: routeId,
+    this.routeId = `arrival:exit:${config.aircraftId}`;
+    this.landRequestId = `arrival:land:${config.aircraftId}`;
+    this.enterRequestId = `arrival:enter:${config.aircraftId}`;
+    this.sequencing = this.config.sequencing;
+    if (!this.sequencing) {
+      this.enter(world);
+      return;
+    }
+    const { entryTick, holdingLegSeconds, separationM } = this.sequencing;
+    assertTickCount(entryTick);
+    if (
+      !Number.isFinite(holdingLegSeconds) ||
+      holdingLegSeconds < 0 ||
+      !Number.isFinite(separationM) ||
+      separationM <= 0 ||
+      this.goAroundRadius + separationM >= -startAhead
+    )
+      throw new Error(
+        'Arrival sequencing needs a holding pattern and spacing clear of the runway',
+      );
+    const halfTurnSeconds =
+      (Math.PI * this.goAroundRadius) / config.type.modeledApproachSpeedMps;
+    // Whole ticks per lap, so every lap ends exactly at the fix.
+    this.holdingLapTicks = Math.ceil(
+      (2 * (halfTurnSeconds + holdingLegSeconds)) / 0.1,
+    );
+    assertTickCount(entryTick + this.holdingLapTicks + this.durationTicks);
+  }
+
+  /** Create the aircraft at the approach fix. */
+  private enter(world: WorldState): void {
+    const config = this.config;
+    this.entered = true;
+    this.fixTick = world.tick;
+    world.routes[this.routeId] = {
+      id: this.routeId,
       aircraftId: config.aircraftId,
       edgeIds: config.exitEdges.map((edge) => edge.id),
       destinationNodeId: config.exitEdges.at(-1)!.toNodeId,
-      createdTick: 0,
+      createdTick: world.tick,
       validatedForAircraftTypeId: config.type.typeId,
     };
     Object.defineProperty(world.aircraft, config.aircraftId, {
@@ -238,10 +298,10 @@ export class ArrivalController {
           -(config.approachStart.upM - this.touchdown.upM) /
           (this.approachSeconds - config.flareSeconds / 2),
         phase: 'APPROACH',
-        phaseSinceTick: 0,
+        phaseSinceTick: world.tick,
         flightMode: 'AIR',
         assignedRunwayDirectionId: config.runwayDirectionId,
-        activeRouteId: routeId,
+        activeRouteId: this.routeId,
         activeRouteCursor: 0,
         activeClearanceIds: [],
         activeReservationIds: [],
@@ -250,15 +310,34 @@ export class ArrivalController {
     });
   }
   ownsRequest(id: string) {
-    return id === `arrival:land:${this.config.aircraftId}`;
+    return id === this.landRequestId || id === this.enterRequestId;
   }
   prepare(world: WorldState): ResourceRequest[] {
     if (this.started || this.denied || this.done) return [];
+    if (this.sequencing && !this.entered) {
+      if (world.tick < this.sequencing.entryTick) return [];
+      return [
+        {
+          id: this.enterRequestId,
+          aircraftId: this.config.aircraftId,
+          resourceIds: [this.sequencing.approachZoneId],
+          requestedTick: this.sequencing.entryTick,
+          startsTick: world.tick,
+          endsTick: world.tick + this.holdingLapTicks,
+          priority: -5,
+          retainUntilReleased: true,
+        },
+      ];
+    }
+    // Landing is decided only at the fix, where the approach path begins.
+    if (this.sequencing && world.tick !== this.fixTick + 1) return [];
     return [
       {
-        id: `arrival:land:${this.config.aircraftId}`,
+        id: this.landRequestId,
         aircraftId: this.config.aircraftId,
-        resourceIds: [this.resourceId],
+        resourceIds: this.sequencing
+          ? [this.resourceId, this.sequencing.exitHoldZoneId]
+          : [this.resourceId],
         requestedTick: world.tick,
         startsTick: world.tick,
         endsTick: world.tick + this.durationTicks,
@@ -268,7 +347,35 @@ export class ArrivalController {
     ];
   }
   accept(world: WorldState, decision: ResourceDecision, emit: Emit) {
+    if (decision.requestId === this.enterRequestId) {
+      this.acceptEntry(world, decision, emit);
+      return;
+    }
     const aircraft = world.aircraft[this.config.aircraftId]!;
+    if (!decision.granted && this.sequencing) {
+      const blocker = world.reservations[decision.blockingReservationId];
+      const firstLap = this.holdingSinceTick === undefined;
+      this.holdingSinceTick = this.fixTick;
+      this.fixTick += this.holdingLapTicks;
+      if (firstLap)
+        this.phase(
+          world,
+          'ARRIVAL_SEQUENCING',
+          'ARRIVAL_HOLDING_STARTED',
+          emit,
+        );
+      emit({
+        type: 'AIRCRAFT_HOLDING',
+        aircraftId: aircraft.id,
+        reasonCode:
+          blocker?.resourceId === this.sequencing.exitHoldZoneId
+            ? 'RUNWAY_EXIT_OCCUPIED'
+            : 'RUNWAY_SLOT',
+        details: { nextDecisionTick: this.fixTick + 1 },
+      });
+      aircraft.waitReason = 'RUNWAY_SLOT';
+      return;
+    }
     if (!decision.granted) {
       this.denied = true;
       delete aircraft.activeRouteId;
@@ -278,8 +385,14 @@ export class ArrivalController {
       return;
     }
     this.started = true;
-    aircraft.activeReservationIds = decision.reservations.map(
-      (item) => item.id,
+    if (this.holdingSinceTick !== undefined) {
+      this.phase(world, 'APPROACH', 'ARRIVAL_HOLDING_COMPLETED', emit);
+      aircraft.waitReason = 'NONE';
+      aircraft.pose.headingTrueRad = this.heading;
+      aircraft.pose.rollRad = 0;
+    }
+    aircraft.activeReservationIds.push(
+      ...decision.reservations.map((item) => item.id),
     );
     for (const reservation of decision.reservations)
       emit({
@@ -297,11 +410,109 @@ export class ArrivalController {
     );
     this.phase(world, 'FINAL', 'FINAL_APPROACH_STARTED', emit);
   }
+
+  private acceptEntry(
+    world: WorldState,
+    decision: ResourceDecision,
+    emit: Emit,
+  ): void {
+    const aircraftId = this.config.aircraftId;
+    if (!decision.granted) {
+      if (!this.entryDelayed)
+        emit({
+          type: 'ARRIVAL_ENTRY_DELAYED',
+          aircraftId,
+          reasonCode: 'APPROACH_FIX_OCCUPIED',
+        });
+      this.entryDelayed = true;
+      return;
+    }
+    this.enter(world);
+    world.aircraft[aircraftId]!.activeReservationIds =
+      decision.reservations.map((item) => item.id);
+    emit({ type: 'ARRIVAL_ENTERED', aircraftId, resourceId: this.physicalId });
+    for (const reservation of decision.reservations)
+      emit({
+        type: 'RESERVATION_GRANTED',
+        aircraftId,
+        resourceId: reservation.resourceId,
+      });
+  }
+
+  /** Level racetrack in right-hand turns, starting and ending exactly at the approach fix. */
+  private moveInHolding(world: WorldState): void {
+    if (this.holdingSinceTick === undefined) return;
+    const aircraft = world.aircraft[this.config.aircraftId]!;
+    const fix = this.config.approachStart,
+      radius = this.goAroundRadius,
+      speed = this.config.type.modeledApproachSpeedMps,
+      halfTurn = (Math.PI * radius) / speed,
+      leg = (this.holdingLapTicks * 0.1 - 2 * halfTurn) / 2,
+      t = (world.tick - this.holdingSinceTick) * 0.1;
+    let ahead = 0,
+      right = 0,
+      turned = 0,
+      turning = false;
+    if (world.tick < this.fixTick) {
+      if (t < halfTurn) {
+        turning = true;
+        turned = (speed * t) / radius;
+        ahead = radius * Math.sin(turned);
+        right = radius * (1 - Math.cos(turned));
+      } else if (t < halfTurn + leg) {
+        turned = Math.PI;
+        ahead = -speed * (t - halfTurn);
+        right = 2 * radius;
+      } else if (t < 2 * halfTurn + leg) {
+        turning = true;
+        turned = Math.PI + (speed * (t - halfTurn - leg)) / radius;
+        ahead = -speed * leg + radius * Math.sin(turned);
+        right = radius * (1 - Math.cos(turned));
+      } else ahead = -speed * (2 * (halfTurn + leg) - t);
+    }
+    const forwardE = Math.sin(this.heading),
+      forwardN = Math.cos(this.heading);
+    aircraft.pose.position = {
+      eastM: fix.eastM + ahead * forwardE + right * forwardN,
+      northM: fix.northM + ahead * forwardN - right * forwardE,
+      upM: fix.upM,
+    };
+    aircraft.pose.headingTrueRad = (this.heading + turned) % (2 * Math.PI);
+    aircraft.pose.rollRad = turning ? this.config.goAround.bankAngleRad : 0;
+    aircraft.verticalSpeedMps = 0;
+  }
+
+  /** Let the next arrival enter once this one is spaced beyond the pattern's reach. */
+  private releaseApproachFix(
+    aircraft: AircraftInstance,
+    travelledM: number,
+    arbiter: ResourceArbiter,
+    emit: Emit,
+  ): void {
+    if (
+      !this.sequencing ||
+      this.approachReleased ||
+      travelledM < this.goAroundRadius + this.sequencing.separationM
+    )
+      return;
+    this.approachReleased = true;
+    const released = arbiter.releaseRequest(this.enterRequestId);
+    aircraft.activeReservationIds = aircraft.activeReservationIds.filter(
+      (id) => !released.some((item) => item.id === id),
+    );
+    for (const item of released)
+      emit({
+        type: 'RESERVATION_RELEASED',
+        aircraftId: aircraft.id,
+        resourceId: item.resourceId,
+      });
+  }
+
   move(world: WorldState, arbiter: ResourceArbiter, emit: Emit) {
-    if (this.done) return;
+    if (this.done || !this.entered) return;
     const aircraft = world.aircraft[this.config.aircraftId]!;
     const c = this.config;
-    const t = world.tick * 0.1;
+    const t = (world.tick - this.fixTick) * 0.1;
     if (this.denied) {
       // Climb straight before a speed/bank-derived half-circle outside the runway.
       const radius = this.goAroundRadius,
@@ -342,7 +553,10 @@ export class ArrivalController {
       }
       return;
     }
-    if (!this.started) return;
+    if (!this.started) {
+      this.moveInHolding(world);
+      return;
+    }
     if (
       !this.runway.hasLandingClearance(
         world,
@@ -381,6 +595,12 @@ export class ArrivalController {
       };
       aircraft.verticalSpeedMps =
         -descentRate * (flaring ? remaining / c.flareSeconds : 1);
+      this.releaseApproachFix(
+        aircraft,
+        c.type.modeledApproachSpeedMps * t,
+        arbiter,
+        emit,
+      );
       if (flaring && aircraft.phase === 'FINAL')
         this.phase(world, 'FLARE', 'FLARE_STARTED', emit);
       return;
@@ -457,15 +677,19 @@ export class ArrivalController {
     for (const id of aircraft.activeClearanceIds)
       world.clearances[id]!.status = 'COMPLETED';
     aircraft.activeClearanceIds = [];
-    for (const reservation of arbiter.releaseRequest(
-      `arrival:land:${aircraft.id}`,
-    ))
+    // A sequenced arrival keeps its occupied exit hold until ground control moves it on.
+    const released = arbiter.releaseResources(this.landRequestId, [
+      this.resourceId,
+    ]);
+    for (const reservation of released)
       emit({
         type: 'RESERVATION_RELEASED',
         aircraftId: aircraft.id,
         resourceId: reservation.resourceId,
       });
-    aircraft.activeReservationIds = [];
+    aircraft.activeReservationIds = aircraft.activeReservationIds.filter(
+      (id) => !released.some((item) => item.id === id),
+    );
     this.done = true;
   }
   private phase(
@@ -476,7 +700,8 @@ export class ArrivalController {
   ) {
     const aircraft = world.aircraft[this.config.aircraftId]!;
     const allowed: Partial<Record<FlightPhase, FlightPhase[]>> = {
-      APPROACH: ['FINAL', 'GO_AROUND'],
+      APPROACH: ['FINAL', 'GO_AROUND', 'ARRIVAL_SEQUENCING'],
+      ARRIVAL_SEQUENCING: ['APPROACH'],
       FINAL: ['FLARE'],
       FLARE: ['ROLLOUT'],
       ROLLOUT: ['RUNWAY_EXIT'],

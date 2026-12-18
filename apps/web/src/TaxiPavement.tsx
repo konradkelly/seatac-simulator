@@ -16,6 +16,7 @@ export function TaxiStrip({
   pavement = false,
   extendStart = 0,
   extendEnd = 0,
+  opacity = 1,
 }: {
   edge: TaxiEdge;
   widthM: number;
@@ -25,6 +26,7 @@ export function TaxiStrip({
   pavement?: boolean;
   extendStart?: number;
   extendEnd?: number;
+  opacity?: number;
 }) {
   const geometry = useMemo(() => {
     const leg = describeTaxiEdge(edge);
@@ -76,7 +78,12 @@ export function TaxiStrip({
       {pavement ? (
         <meshStandardMaterial color={color} roughness={0.95} />
       ) : (
-        <meshBasicMaterial color={color} />
+        <meshBasicMaterial
+          color={color}
+          transparent={opacity < 1}
+          opacity={opacity}
+          depthWrite={opacity === 1}
+        />
       )}
     </mesh>
   );

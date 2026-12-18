@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-30.
+Updated 2026-12-18.
 
 ## Review of the previous session
 
@@ -483,7 +483,7 @@ to enforce policy, so visual verification remains pending.
 Complete scenario/mobile and remaining control QA. The next operational slice is
 a synthetic turnaround and departure from the occupied stand, including pushback
 protection. Acquire and validate dated SEA geometry separately before labeling any
-route authentic. Multi-aircraft arrival sequencing remains separate work.
+route authentic. Multi-aircraft arrival sequencing is covered in the last section.
 
 ## Synthetic arrival to stand
 
@@ -701,3 +701,57 @@ Computer Use attempt again failed to connect to the native pipe (system cannot f
 the file). Automated worker checks do not replace that visual verification.
 The synthetic single-aircraft lifecycle is complete; real geometry, multiple moving
 arrivals/departures, and the broader M0/M1/M4 gates remain unfinished.
+
+## Multiple flights and staggered arrivals slice
+
+The tenth browser scenario, **Three flights / shared runway**
+(`SYNTHETIC-TRAFFIC-01`), runs three complete lifecycles at once. The engine now
+holds a list of `Flight` objects, each with its own arrival, ground, turnaround, and
+departure controllers, instead of one of each. All flights share one
+`ResourceArbiter`. Flights are processed in entry-tick order, then by aircraft ID,
+so the order in the configuration does not affect the result. The earlier
+single-flight configuration still works and gives the same results.
+
+A sequenced arrival enters at its scheduled tick if the approach fix is free. It
+then requests the runway and the runway exit hold together. A refusal is recorded
+with `RUNWAY_SLOT` or `RUNWAY_EXIT_OCCUPIED`, and the aircraft flies a holding lap
+before asking again. Single arrivals without sequencing still go around on refusal.
+See the flight path section of the world model for what each zone protects.
+
+Milestones:
+
+| Event             | SIM101 (DEMO-A1) | SIM202 (DEMO-A2) | SIM303 (DEMO-A1) |
+| ----------------- | ---------------- | ---------------- | ---------------- |
+| Entered           | 0.1s             | 75.0s            | 420.0s           |
+| Landing permitted | 0.2s             | 348.7s           | 830.5s           |
+| Touchdown         | 116.1s           | 464.6s           | 946.4s           |
+| Parked            | 310.5s           | 741.1s           | 1187.7s          |
+| Takeoff permitted | 705.0s           | 1175.6s          | 1582.2s          |
+| Exited            | 783.1s           | 1253.7s          | 1660.3s          |
+
+`assertTrafficCompatible` rejects combinations the model cannot keep apart, such as
+duplicate aircraft, mixed landing directions, unsequenced arrivals, too little
+spacing, or one stand mapped to different zones. `tests/traffic.test.ts` checks
+pairwise separation, single runway occupancy, exclusive stands and resources, stand
+reuse, entry delay, and identical replay at all four rates with reordered flights.
+`tests/presentation.test.ts` covers camera framing and flight labels.
+
+The browser opens on this scenario. The interface now has a scenario selector in the
+header, camera buttons over the scene, callsign tags, one color per aircraft, a
+progress strip per flight, a resource board naming each holder, and timeline filters.
+The timeline hides resource bookings by default; the JSON export still contains
+every event. Space runs or pauses and F follows the selected aircraft.
+
+Visual checks on 2026-12-18 used headless Chrome screenshots with software rendering:
+the traffic case from entry to pushback, straight taxi, manual crossing, the
+departure case through takeoff roll and exit, and a 390×844 window. Continuous
+playback, fullscreen, overlay toggles, event downloading, and the other scenarios
+were not rechecked after the redesign.
+
+Limits of this slice:
+
+- All arrivals use one landing direction, one fix, and one holding level.
+- Stands are fixed per flight in the scenario, and every flight starts as an arrival.
+- Taxi lanes are reserved as whole lanes, so aircraft wait longer than they need to.
+- A go-around still leaves the world rather than rejoining the sequence.
+- Spacing is a modeled distance, not a wake or regulatory separation standard.

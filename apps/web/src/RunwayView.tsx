@@ -6,10 +6,12 @@ export function RunwayView({
   strip,
   reservations,
   showProtection,
+  colorFor,
 }: {
   strip: RunwayPhysical;
   reservations: readonly Reservation[];
   showProtection: boolean;
+  colorFor: (aircraftId: string) => string;
 }) {
   const length = Math.hypot(
     strip.endpointB.eastM - strip.endpointA.eastM,
@@ -28,17 +30,12 @@ export function RunwayView({
     (item) =>
       item.resourceId === strip.protectedZoneId && item.status === 'ACTIVE',
   );
-  const color =
-    active?.aircraftId === 'SIM101'
-      ? '#55e1d1'
-      : active
-        ? '#f6ba66'
-        : '#90a5b8';
+  const color = active ? colorFor(active.aircraftId) : '#90a5b8';
   return (
     <group position={center} rotation={[0, toSceneHeading(heading), 0]}>
       <mesh position={[0, 0.08, 0]} receiveShadow>
         <boxGeometry args={[strip.widthM, 0.08, length]} />
-        <meshStandardMaterial color="#444e5b" roughness={0.95} />
+        <meshStandardMaterial color="#56616c" roughness={0.95} />
       </mesh>
       {Array.from({ length: Math.floor(length / 18) }, (_, index) => (
         <mesh key={index} position={[0, 0.14, -length / 2 + 10 + index * 18]}>
@@ -65,7 +62,7 @@ export function RunwayView({
           <meshBasicMaterial
             color={color}
             transparent
-            opacity={active ? 0.17 : 0.04}
+            opacity={active ? 0.28 : 0.04}
             depthWrite={false}
           />
         </mesh>

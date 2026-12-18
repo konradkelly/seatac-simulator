@@ -43,7 +43,7 @@ interface Leg {
   phase: 'RAMP_OUT' | 'TAXI_OUT';
 }
 
-/** Isolated departure: retain pushback occupancy while acquiring the complete outbound route. */
+/** Outbound ground movement: retain pushback occupancy while acquiring the complete outbound route. */
 export class DepartureGroundController {
   private readonly config: DepartureGroundConfiguration;
   private readonly aircraftId: string;

@@ -24,10 +24,16 @@ import {
   SYNTHETIC_DEPARTURE_DURATION_TICKS,
 } from './synthetic-departure.js';
 
+import {
+  createSyntheticTrafficConfig,
+  SYNTHETIC_TRAFFIC_DURATION_TICKS,
+} from './synthetic-traffic.js';
+
 export const debugScenarioOptions: readonly {
   id: DebugScenarioId;
   title: string;
 }[] = [
+  { id: 'SYNTHETIC-TRAFFIC-01', title: 'Three flights / shared runway' },
   { id: 'SYNTHETIC-TAXI-01', title: 'Straight taxi crossing' },
   { id: 'SYNTHETIC-CURVED-TAXI-01', title: 'Curved taxi departures' },
   { id: 'SYNTHETIC-RUNWAY-CROSSING-01', title: 'Hold short / runway crossing' },
@@ -147,6 +153,12 @@ export function getDebugScenario(id: string): {
 } {
   const option = debugScenarioOptions.find((item) => item.id === id);
   if (!option) throw new Error(`Unknown debug scenario: ${id}`);
+  if (id === 'SYNTHETIC-TRAFFIC-01')
+    return {
+      title: option.title,
+      config: createSyntheticTrafficConfig(),
+      durationTicks: SYNTHETIC_TRAFFIC_DURATION_TICKS,
+    };
   if (id === 'SYNTHETIC-DEPARTURE-01')
     return {
       title: option.title,

@@ -243,7 +243,21 @@ optionally with `-- --runway-busy` or `-- --hold-takeoff`. The suite now has 387
 passing tests, plus nine production-worker scenario checks. Browser QA remains
 pending: the native-pipe failure recurred on the 2026-11-30 retry.
 
-Next, remove the single-aircraft lifecycle restriction and add a second moving
-aircraft competing for runway and stand resources, with deterministic holds and
-release-driven progress. This advances the synthetic M4 scenario; dated Sea-Tac
-geometry, the full transition table, and remaining M0/M1 work remain separate gates.
+The tenth case, **Three flights / shared runway**, removes the single-aircraft
+restriction. Three staggered arrivals share one runway, the taxi lanes, and two
+stands through complete arrival-to-departure lifecycles. An arrival that cannot have
+both the runway and the stopping place beyond its exit flies a holding pattern and
+asks again at the approach fix. Run `npm run demo:traffic`. The worker check covers
+ten scenarios. On 2026-12-18 headless Chrome screenshots covered this case, the
+straight taxi, manual crossing, and full departure cases, and a 390×844 layout. The
+remaining scenarios, overlay toggles, and event downloading still need visual checks.
+
+M4 is not complete. Next, in order:
+
+1. Let a flight start parked or ready to depart, and add the fourth aircraft.
+2. Re-sequence an arrival after a go-around instead of removing it from the world.
+3. Assign stands at run time rather than fixing them in the scenario.
+4. Save the event log with scenario, policy, dataset, and engine versions for replay.
+
+Dated Sea-Tac geometry, the full transition table, and remaining M0/M1 work remain
+separate gates; `SEA-001` still cannot be loaded.

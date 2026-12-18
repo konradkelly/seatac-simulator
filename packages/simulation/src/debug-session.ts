@@ -1,21 +1,28 @@
 import { SimulationEngine } from './engine.js';
 import { getDebugScenario } from './debug-scenarios.js';
+import { getFlights } from './flights.js';
 import { scheduleRunwayCrossingDemo } from './synthetic-runway.js';
 import type { SimulationRate } from './clock.js';
 import { parseSimulationCommand } from '../../shared/src/simulation-protocol.js';
 import type {
+  DebugScenarioId,
   DebugSnapshot,
   SimulationResponse,
 } from '../../shared/src/simulation-protocol.js';
 
 /** Browser-independent owner of the synthetic debug run. Worker supplies wall time only. */
 export class DebugSimulationSession {
-  private scenario = getDebugScenario('SYNTHETIC-TAXI-01');
-  private engine = this.createEngine();
+  private scenario: ReturnType<typeof getDebugScenario>;
+  private engine: SimulationEngine;
   private rate: SimulationRate = 1;
   private revision = 0;
   private runId = 0;
   private crossingSequence = 0;
+
+  constructor(scenarioId: DebugScenarioId = 'SYNTHETIC-TAXI-01') {
+    this.scenario = getDebugScenario(scenarioId);
+    this.engine = this.createEngine();
+  }
   get durationTicks(): number {
     return this.scenario.durationTicks;
   }
@@ -151,7 +158,7 @@ export class DebugSimulationSession {
 
   private createEngine(scenario = this.scenario): SimulationEngine {
     const engine = new SimulationEngine(scenario.config);
-    if (scenario.config.arrival) return engine;
+    if (getFlights(scenario.config).length) return engine;
     if (scenario.config.runways)
       scheduleRunwayCrossingDemo(
         engine,

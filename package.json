@@ -27,7 +27,8 @@
     "demo:stand": "npm run build:engine && node dist/scripts/stand-demo.js",
     "demo:turnaround": "npm run build:engine && node dist/scripts/turnaround-demo.js",
     "demo:taxi-out": "npm run build:engine && node dist/scripts/taxi-out-demo.js",
-    "demo:departure": "npm run build:engine && node dist/scripts/departure-demo.js"
+    "demo:departure": "npm run build:engine && node dist/scripts/departure-demo.js",
+    "demo:traffic": "npm run build:engine && node dist/scripts/traffic-demo.js"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

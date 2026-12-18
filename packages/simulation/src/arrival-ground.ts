@@ -18,7 +18,11 @@ import { TaxiGraph } from './taxi-graph.js';
 import { TaxiPath, distance, headingDifference } from './taxi-path.js';
 import { createTaxiMotionProfile, sampleTaxiMotion } from './taxi-motion.js';
 import type { TaxiMotionProfile } from './taxi-motion.js';
-import { assertOutsideRunways } from './surface-safety.js';
+import {
+  assertOutsideRunways,
+  boundsAreSeparated,
+  taxiEdgesBounds,
+} from './surface-safety.js';
 
 type Emit = (event: Omit<DomainEvent, 'id' | 'tick' | 'sequence'>) => void;
 export interface ArrivalGroundConfiguration {
@@ -37,7 +41,7 @@ interface Leg {
   issuer: 'GROUND' | 'RAMP';
 }
 
-/** Isolated synthetic arrival handoff, whole-route reservation, and occupied-stand retention. */
+/** Synthetic arrival handoff, whole-route reservation, and occupied-stand retention. */
 export class ArrivalGroundController {
   private readonly config: ArrivalGroundConfiguration;
   private readonly aircraftId: string;
@@ -50,6 +54,8 @@ export class ArrivalGroundController {
   private readyTick = 0;
   private startedTick = 0;
   private clearanceId = '';
+  private readonly exitHoldZoneId: string | undefined;
+  private readonly exitHoldRequestId: string;
 
   constructor(
     config: ArrivalGroundConfiguration,
@@ -61,6 +67,8 @@ export class ArrivalGroundController {
     this.config = structuredClone(config);
     this.aircraftId = arrival.aircraftId;
     this.requestId = `arrival-ground:move:${this.aircraftId}`;
+    this.exitHoldZoneId = arrival.sequencing?.exitHoldZoneId;
+    this.exitHoldRequestId = `arrival:land:${this.aircraftId}`;
     assertTickCount(config.groundHandoffTicks);
     assertTickCount(config.rampHandoffTicks);
     if (!config.groundHandoffTicks || !config.rampHandoffTicks)
@@ -119,6 +127,16 @@ export class ArrivalGroundController {
       arrival.type,
       runways,
     );
+    // The exit hold is released at the ramp boundary, after which another arrival may stop there.
+    if (
+      this.exitHoldZoneId &&
+      !boundsAreSeparated(
+        taxiEdgesBounds(this.ramp.edges),
+        taxiEdgesBounds(arrival.exitEdges),
+        Math.hypot(arrival.type.lengthM, arrival.type.wingspanM),
+      )
+    )
+      throw new Error('Ramp route must stay clear of the runway exit hold');
     this.resources = [
       ...new Set(
         [...this.ground.edges, ...this.ramp.edges].flatMap((edge) => [
@@ -216,13 +234,18 @@ export class ArrivalGroundController {
       if (
         aircraft.groundSpeedMps !== 0 ||
         aircraft.activeClearanceIds.length ||
-        aircraft.activeReservationIds.length ||
+        aircraft.activeReservationIds.some(
+          (id) =>
+            world.reservations[id]?.requestId !== this.exitHoldRequestId ||
+            world.reservations[id]?.resourceId !== this.exitHoldZoneId,
+        ) ||
         distance(aircraft.pose.position, this.ground.path.sample(0).position) >
           1e-6
       )
         throw new Error(
           'Ground handoff requires stopped aircraft clear of runway authority',
         );
+      this.assertExitHold(world, aircraft);
       this.stage = 'WAIT_GROUND';
       this.readyTick = world.tick + this.config.groundHandoffTicks;
       this.assignRoute(world, aircraft, this.ground);
@@ -275,8 +298,8 @@ export class ArrivalGroundController {
       aircraft.waitReason = reason;
       return;
     }
-    aircraft.activeReservationIds = decision.reservations.map(
-      (reservation) => reservation.id,
+    aircraft.activeReservationIds.push(
+      ...decision.reservations.map((reservation) => reservation.id),
     );
     aircraft.assignedStandId = this.config.stand.id;
     for (const reservation of decision.reservations)
@@ -351,6 +374,22 @@ export class ArrivalGroundController {
     });
   }
 
+  private assertExitHold(world: WorldState, aircraft: AircraftInstance): void {
+    if (
+      this.exitHoldZoneId &&
+      !aircraft.activeReservationIds.some((id) => {
+        const item = world.reservations[id];
+        return (
+          item?.requestId === this.exitHoldRequestId &&
+          item.resourceId === this.exitHoldZoneId &&
+          item.aircraftId === aircraft.id &&
+          item.status === 'ACTIVE'
+        );
+      })
+    )
+      throw new Error('Runway exit hold must stay protected while occupied');
+  }
+
   private assertProtection(
     world: WorldState,
     aircraft: AircraftInstance,
@@ -399,6 +438,7 @@ export class ArrivalGroundController {
         'Arrival ground movement lacks scoped controller permission',
       );
     this.assertProtection(world, aircraft);
+    if (this.stage === 'TAXI') this.assertExitHold(world, aircraft);
     const seconds = (world.tick - this.startedTick) * 0.1;
     const motion = sampleTaxiMotion(leg.profile, seconds),
       pose = leg.path.sample(motion.distanceM);
@@ -416,6 +456,20 @@ export class ArrivalGroundController {
       this.stage = 'WAIT_RAMP';
       this.readyTick = world.tick + this.config.rampHandoffTicks;
       this.assignRoute(world, aircraft, this.ramp);
+      if (this.exitHoldZoneId) {
+        const released = arbiter.releaseResources(this.exitHoldRequestId, [
+          this.exitHoldZoneId,
+        ]);
+        aircraft.activeReservationIds = aircraft.activeReservationIds.filter(
+          (id) => !released.some((item) => item.id === id),
+        );
+        for (const item of released)
+          emit({
+            type: 'RESERVATION_RELEASED',
+            aircraftId: aircraft.id,
+            resourceId: item.resourceId,
+          });
+      }
       emit({ type: 'RAMP_HANDOFF_COMPLETED', aircraftId: aircraft.id });
       return;
     }

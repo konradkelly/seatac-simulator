@@ -3,7 +3,7 @@ import { DebugSimulationSession } from '../../../packages/simulation/src/debug-s
 import type { SimulationResponse } from '../../../packages/shared/src/simulation-protocol.js';
 
 const scope = self as DedicatedWorkerGlobalScope;
-const session = new DebugSimulationSession();
+const session = new DebugSimulationSession('SYNTHETIC-TRAFFIC-01');
 function send(response: SimulationResponse): void {
   scope.postMessage(response);
 }

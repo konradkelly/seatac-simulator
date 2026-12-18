@@ -36,7 +36,7 @@ export interface TurnaroundPushbackConfiguration {
 type Stage =
   'SERVICING' | 'WAITING' | 'ATTACHING' | 'PUSHING' | 'DISCONNECTING' | 'DONE';
 
-/** One isolated arrival continues through services and a stand-specific reverse tug path. */
+/** A parked arrival continues through services and a stand-specific reverse tug path. */
 export class TurnaroundPushbackController {
   private readonly config: TurnaroundPushbackConfiguration;
   private readonly stand: ArrivalGroundConfiguration['stand'];

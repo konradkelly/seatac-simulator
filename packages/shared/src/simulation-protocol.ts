@@ -2,16 +2,23 @@ import type { WorldState } from '../../../src/contracts.js';
 import type { SimulationRate } from '../../simulation/src/clock.js';
 import type { CrossingRequestSnapshot } from '../../simulation/src/runway.js';
 
-export type DebugScenarioId =
-  | 'SYNTHETIC-TAXI-01'
-  | 'SYNTHETIC-CURVED-TAXI-01'
-  | 'SYNTHETIC-RUNWAY-CROSSING-01'
-  | 'SYNTHETIC-MANUAL-CROSSING-01'
-  | 'SYNTHETIC-ARRIVAL-01'
-  | 'SYNTHETIC-ARRIVAL-STAND-01'
-  | 'SYNTHETIC-TURNAROUND-01'
-  | 'SYNTHETIC-TAXI-OUT-01'
-  | 'SYNTHETIC-DEPARTURE-01';
+export const debugScenarioIds = [
+  'SYNTHETIC-TRAFFIC-01',
+  'SYNTHETIC-TAXI-01',
+  'SYNTHETIC-CURVED-TAXI-01',
+  'SYNTHETIC-RUNWAY-CROSSING-01',
+  'SYNTHETIC-MANUAL-CROSSING-01',
+  'SYNTHETIC-ARRIVAL-01',
+  'SYNTHETIC-ARRIVAL-STAND-01',
+  'SYNTHETIC-TURNAROUND-01',
+  'SYNTHETIC-TAXI-OUT-01',
+  'SYNTHETIC-DEPARTURE-01',
+] as const;
+export type DebugScenarioId = (typeof debugScenarioIds)[number];
+
+export function isDebugScenarioId(value: unknown): value is DebugScenarioId {
+  return debugScenarioIds.some((id) => id === value);
+}
 
 export type SimulationCommand =
   | { kind: 'PAUSE' | 'RESUME' | 'RESET' }
@@ -41,18 +48,7 @@ export function parseSimulationCommand(value: unknown): SimulationCommand {
   if (!value || typeof value !== 'object')
     throw new Error('Expected a simulation command');
   const command = value as Record<string, unknown>;
-  if (
-    command.kind === 'LOAD_SCENARIO' &&
-    (command.scenarioId === 'SYNTHETIC-TAXI-01' ||
-      command.scenarioId === 'SYNTHETIC-CURVED-TAXI-01' ||
-      command.scenarioId === 'SYNTHETIC-RUNWAY-CROSSING-01' ||
-      command.scenarioId === 'SYNTHETIC-MANUAL-CROSSING-01' ||
-      command.scenarioId === 'SYNTHETIC-ARRIVAL-01' ||
-      command.scenarioId === 'SYNTHETIC-ARRIVAL-STAND-01' ||
-      command.scenarioId === 'SYNTHETIC-TURNAROUND-01' ||
-      command.scenarioId === 'SYNTHETIC-TAXI-OUT-01' ||
-      command.scenarioId === 'SYNTHETIC-DEPARTURE-01')
-  )
+  if (command.kind === 'LOAD_SCENARIO' && isDebugScenarioId(command.scenarioId))
     return { kind: 'LOAD_SCENARIO', scenarioId: command.scenarioId };
   if (
     command.kind === 'REQUEST_CROSSING' &&

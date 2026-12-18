@@ -10,6 +10,7 @@ import { createSyntheticArrivalToStandConfig } from '../dist/packages/simulation
 import { createSyntheticTurnaroundConfig } from '../dist/packages/simulation/src/synthetic-turnaround.js';
 import { createSyntheticDepartureGroundConfig } from '../dist/packages/simulation/src/synthetic-departure-ground.js';
 import { createSyntheticDepartureConfig } from '../dist/packages/simulation/src/synthetic-departure.js';
+import { createSyntheticTrafficConfig } from '../dist/packages/simulation/src/synthetic-traffic.js';
 import {
   createRunwayCrossingConfig,
   scheduleRunwayCrossingDemo,
@@ -46,6 +47,17 @@ try {
   assert.equal(initial.kind, 'SNAPSHOT');
   assert.equal(initial.snapshot.paused, true);
   assert.equal(initial.snapshot.state.tick, 0);
+  assert.equal(initial.snapshot.state.scenarioId, 'SYNTHETIC-TRAFFIC-01');
+  assert.equal(initial.snapshot.durationTicks, 17000);
+  // Far enough to cover a holding lap, a landing, and the third flight's entry.
+  const trafficReference = new SimulationEngine(createSyntheticTrafficConfig());
+  trafficReference.stepTicks(4300);
+  let traffic;
+  for (let index = 0; index < 430; index++)
+    traffic = await command({ kind: 'STEP', ticks: 10 });
+  assert.equal(Object.keys(traffic.snapshot.state.aircraft).length, 3);
+  assert.deepEqual(traffic.snapshot.state, trafficReference.getState());
+  await command({ kind: 'LOAD_SCENARIO', scenarioId: 'SYNTHETIC-TAXI-01' });
   const stepped = await command({ kind: 'STEP', ticks: 10 });
   const reference = new SimulationEngine(createSyntheticSurfaceConfig());
   reference.scheduleTaxiClearance(10, 'SIM101', 2000);
@@ -228,7 +240,7 @@ try {
   assert.deepEqual(departureReset.snapshot.state.clearances, {});
   assert.deepEqual(departureReset.snapshot.state.reservations, {});
   console.log(
-    'Built worker smoke check passed: clock controls, nine scenarios, manual requests, landing, parking, turnaround/pushback, taxi-out, lineup/takeoff/climb, and reset.',
+    'Built worker smoke check passed: clock controls, ten scenarios, multi-aircraft sequencing, manual requests, landing, parking, turnaround/pushback, taxi-out, lineup/takeoff/climb, and reset.',
   );
 } finally {
   await replies.return();

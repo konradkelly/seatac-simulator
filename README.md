@@ -1,6 +1,6 @@
 # Sea-Tac Airport & Nearby Airspace Simulator
 
-**Planning package v0.3 + engine foundations — updated 2026-11-30**
+**Planning package v0.3 + engine foundations — updated 2026-12-18**
 
 A browser-based, autonomous airport operations simulator centered on Seattle–Tacoma International Airport (SEA/KSEA). Its purpose is to model coherent aircraft decisions and airport resource conflicts—not to provide a certified training device or operational ATC guidance.
 
@@ -18,7 +18,8 @@ implemented. Turnaround service dependencies and protected reverse pushback exte
 the arrival through a seventh debug scenario. An eighth continues through outbound
 ramp/ground handoffs and taxi-out to a protected runway hold.
 A ninth completes runway lineup, separately authorized takeoff, and climb-out.
-Real airport data and multi-aircraft arrival sequencing remain pending.
+A tenth runs three flights at once: staggered arrivals hold at the approach fix and
+share one runway, the taxi lanes, and two stands. Real airport data remains pending.
 See [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md)
 for the review, implemented scope, and next slice.
 
@@ -30,20 +31,31 @@ npm run check
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173/**. The simulation starts paused. Select **Run**
-or step forward; ground clearances arrive at 1.0 simulated seconds. Use 10× to
-watch both taxi journeys finish quickly. Reset returns to the same initial state.
+Open **http://127.0.0.1:5173/**. The simulation opens paused on **Three flights /
+shared runway**. Select **Run** (or press Space) and use 10× to watch the full
+28-minute case. Reset returns to the same initial state.
 The scene fills the window, with controls floating over it. Use the left-hand dock
-to open **Traffic**, **Aircraft**, **Resources**, **Timeline**, or **View** panels.
+to open **Traffic**, **Aircraft**, **Resources**, **Timeline**, or **Display** panels.
 One panel opens at a time; click its dock button again or its close button to hide
 it. In normal window mode, Escape also closes the panel. Selecting an aircraft in
 the traffic list or scene opens its inspector. Playback remains available in the
 bottom bar while panels display live simulation data.
 
-**View** contains perspective, top-down, and selected-aircraft follow cameras plus
-route, reservation, and node overlays. Drag to rotate and scroll to zoom, including
-in **Follow** mode; following preserves your angle and distance as the aircraft
-moves. It also contains the **Scenario** selector:
+The camera buttons above the scene switch between **Overview** (everything,
+including the approach), **Airport**, **Top**, and **Follow** (the selected
+aircraft, also the F key). Drag to rotate and scroll to zoom, including in
+**Follow** mode; following preserves your angle and distance as the aircraft moves,
+and returns to Overview once that aircraft has left. **Display** contains the route,
+reservation, and node overlays. Each aircraft has one color, used in the scene and
+in every panel.
+
+In **Three flights / shared runway**, SIM101 lands first and parks at DEMO-A1.
+SIM202 (due at 75.0s) and SIM303 (due at 420.0s) circle in a holding pattern until
+the runway and the stopping place beyond its exit are both free. SIM202 uses DEMO-A2;
+SIM303 reuses DEMO-A1 after SIM101 leaves it. The flights depart at 783.1s, 1253.7s,
+and 1660.3s.
+
+Use the **Scenario** selector in the header for the other cases:
 choose **Curved taxi departures** for two 90-degree taxi turns after the shared
 intersection. Switching scenarios resets and pauses the run; reset preserves the
 selected scenario. The straight case lasts 60 simulated seconds; the curved case
@@ -96,8 +108,6 @@ full footprint at 687.1s, and exits the modeled area at 713.6s. The inspector sh
 line-up and takeoff permissions independently. Runway protection remains held after
 liftoff until the full aircraft clears the departure end. This is a fictional,
 still-air intersection departure, with a 145 kt liftoff speed and 6 m/s climb.
-Visual checks for the eighth and ninth cases remain pending because Computer Use
-could not connect to its native pipe on 2026-11-30.
 The top-right fullscreen icon optionally
 hides browser chrome when supported; Escape exits browser fullscreen first.
 Hidden browser tabs auto-pause.
@@ -120,6 +130,7 @@ npm run demo:taxi-out -- --lane-busy
 npm run demo:departure
 npm run demo:departure -- --runway-busy
 npm run demo:departure -- --hold-takeoff
+npm run demo:traffic
 ```
 
 `npm run demo` shows two fictional aircraft IDs competing for a synthetic runway:
@@ -176,8 +187,9 @@ booking releases at 700.0s, then departs and exits at 815.2s. With `--hold-takeo
 the aircraft lines up and remains stopped; its runway reservation stays active
 beyond the estimated end, and no takeoff clearance is issued. These variants are
 headless safety demonstrations; the browser runs the normal departure.
+`npm run demo:traffic` prints the decision log of the three-flight case.
 
-`SEA-001` remains a design fixture. The browser runs nine synthetic debug cases.
+`SEA-001` remains a design fixture. The browser runs ten synthetic debug cases.
 
 ## Stack
 
