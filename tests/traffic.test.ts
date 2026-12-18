@@ -37,7 +37,8 @@ const runwayPhases = new Set([
   'TAKEOFF_ROLL',
 ]);
 
-describe('multiple sequenced flights', () => {
+// These simulate up to 28 minutes of traffic, which can exceed the default 5 s on CI.
+describe('multiple sequenced flights', { timeout: 30_000 }, () => {
   it('completes every lifecycle with continuous motion, separation, and exclusive resources', () => {
     const config = createSyntheticTrafficConfig();
     const engine = new SimulationEngine(config);
@@ -47,6 +48,8 @@ describe('multiple sequenced flights', () => {
       config.conflictZones!.map((zone) => [zone.id, zone.incompatibleWith]),
     );
     const stepTicks = 5;
+    // Collected and asserted once: an assertion per sampled pair dominates the run.
+    const violations: string[] = [];
     let previous: Record<string, AircraftInstance> = {};
     let mostAtOnce = 0,
       closestSurfaceM = Infinity,
@@ -64,10 +67,14 @@ describe('multiple sequenced flights', () => {
       mostAtOnce = Math.max(mostAtOnce, present.length);
       for (const aircraft of present) {
         const before = previous[aircraft.id];
-        if (before)
-          expect(
-            distance(aircraft.pose.position, before.pose.position),
-          ).toBeLessThanOrEqual(75 * stepTicks * 0.1);
+        if (
+          before &&
+          !(
+            distance(aircraft.pose.position, before.pose.position) <=
+            75 * stepTicks * 0.1
+          )
+        )
+          violations.push(`${state.tick}: ${aircraft.id} jumped`);
       }
       present.forEach((a, index) => {
         for (const b of present.slice(index + 1)) {
@@ -76,25 +83,31 @@ describe('multiple sequenced flights', () => {
             closestAirborneM = Math.min(closestAirborneM, apart);
           else if (a.flightMode !== 'AIR' && b.flightMode !== 'AIR')
             closestSurfaceM = Math.min(closestSurfaceM, apart);
-          else expect(apart).toBeGreaterThan(footprintM);
+          else if (!(apart > footprintM))
+            violations.push(`${state.tick}: ${a.id} and ${b.id} too close`);
         }
       });
-      expect(
-        present.filter((item) => runwayPhases.has(item.phase)).length,
-      ).toBeLessThanOrEqual(1);
+      if (present.filter((item) => runwayPhases.has(item.phase)).length > 1)
+        violations.push(`${state.tick}: runway shared`);
       const stands = present.flatMap((item) => item.assignedStandId ?? []);
-      expect(new Set(stands).size).toBe(stands.length);
+      if (new Set(stands).size !== stands.length)
+        violations.push(`${state.tick}: stand shared`);
       const active = Object.values(state.reservations).filter(
         (item) => item.status === 'ACTIVE',
       );
       for (const a of active)
         for (const b of active)
-          if (a.aircraftId !== b.aircraftId) {
-            expect(a.resourceId).not.toBe(b.resourceId);
-            expect(zones.get(a.resourceId)).not.toContain(b.resourceId);
-          }
+          if (
+            a.aircraftId !== b.aircraftId &&
+            (a.resourceId === b.resourceId ||
+              zones.get(a.resourceId)!.includes(b.resourceId))
+          )
+            violations.push(
+              `${state.tick}: ${a.resourceId} conflicts with ${b.resourceId}`,
+            );
       previous = state.aircraft;
     }
+    expect(violations).toEqual([]);
     expect(mostAtOnce).toBe(3);
     expect(closestSurfaceM).toBeGreaterThan(footprintM);
     expect(closestAirborneM).toBeGreaterThanOrEqual(MIN_AIRBORNE_SPACING_M);
