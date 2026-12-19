@@ -49,6 +49,11 @@ and returns to Overview once that aircraft has left. **Display** contains the ro
 reservation, and node overlays. Each aircraft has one color, used in the scene and
 in every panel.
 
+The landscape, terminal, tower, trees, and parked cars are fictional decoration and
+do not affect the simulation. Landing gear retracts after takeoff and extends on the
+way in. The jet bridge and the fuel, catering, and baggage vehicles follow the
+service tasks of the aircraft at each stand.
+
 In **Three flights / shared runway**, SIM101 lands first and parks at DEMO-A1.
 SIM202 (due at 75.0s) and SIM303 (due at 420.0s) circle in a holding pattern until
 the runway and the stopping place beyond its exit are both free. SIM202 uses DEMO-A2;

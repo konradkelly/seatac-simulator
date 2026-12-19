@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-12-18.
+Updated 2026-12-19.
 
 ## Review of the previous session
 
@@ -755,3 +755,23 @@ Limits of this slice:
 - Taxi lanes are reserved as whole lanes, so aircraft wait longer than they need to.
 - A go-around still leaves the world rather than rejoining the sequence.
 - Spacing is a modeled distance, not a wake or regulatory separation standard.
+
+## Daylight scene and aircraft detail
+
+The browser view now has a daytime sky with clouds and a mountain skyline, grass,
+farmland, woods and a shoreline, trees, and airport buildings. The runway carries
+numbers and landing markings. All of it is procedural and display-only: no engine
+code, scenario, or timing changed, and none of it represents Sea-Tac.
+
+Aircraft have wheeled landing gear that rolls with the drawn distance, including
+backward during pushback. `gearDown` in `presentation.ts` decides when it is extended
+from phase and height. Aircraft color now appears on the tail, engines, winglets, and
+stripe instead of the whole wing. `StandView.tsx` moves the jet bridge and service
+vehicles according to the active turnaround tasks.
+
+`scenery-layout.ts` places trees and buildings from a fixed seed.
+`tests/scenery.test.ts` checks in all ten scenarios that they stay clear of taxi
+centerlines and runways, and that gear is down whenever an aircraft is near the ground.
+
+On 2026-12-19 the view ran at 76 to 132 frames per second at 1920×1080 on an
+integrated AMD Radeon 860M, with the frame cap off. Other hardware was not measured.

@@ -217,6 +217,16 @@ export function isHolding(aircraft: AircraftInstance): boolean {
   );
 }
 
+/** Landing gear retracts after takeoff and comes down on the way in. */
+export function gearDown(aircraft: AircraftInstance): boolean {
+  if (aircraft.flightMode !== 'AIR') return true;
+  const heightM = aircraft.pose.position.upM;
+  if (aircraft.phase === 'INITIAL_CLIMB') return heightM < 15;
+  return (
+    ['APPROACH', 'FINAL', 'FLARE'].includes(aircraft.phase) && heightM < 350
+  );
+}
+
 /** A few words for map labels and list rows. */
 export function shortStatus(aircraft: AircraftInstance): string {
   if (aircraft.phase === 'ARRIVAL_SEQUENCING') return 'Holding pattern';

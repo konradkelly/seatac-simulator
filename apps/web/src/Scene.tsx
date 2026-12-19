@@ -2,7 +2,7 @@ import { Component, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { ErrorInfo, ReactNode, RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { PerspectiveCamera, Vector3 } from 'three';
+import { NeutralToneMapping, PerspectiveCamera, Vector3 } from 'three';
 import type { DirectionalLight, Group, LineSegments } from 'three';
 import type {
   AircraftInstance,
@@ -19,11 +19,15 @@ import {
 import { AircraftModel } from './AircraftModel.js';
 import { TaxiStrip } from './TaxiPavement.js';
 import { RunwayView } from './RunwayView.js';
+import { AirportBuildings } from './AirportBuildings.js';
+import { Ground, hazeColor, Sky, sunDirection, Trees } from './Landscape.js';
+import { layoutScenery, uniqueStands } from './scenery-layout.js';
+import { StandView } from './StandView.js';
 import { LabelProjector, SceneLabels } from './SceneLabels.js';
 import { fitCamera, holdingOutline, sceneExtent } from './camera-framing.js';
 import type { CameraMode, SceneExtent } from './camera-framing.js';
 import { toScene, toSceneHeading } from './coordinates.js';
-import { colorOf } from './presentation.js';
+import { colorOf, gearDown } from './presentation.js';
 import type { RosterEntry } from './presentation.js';
 import { SnapshotMotion, trackAircraft } from './visual-motion.js';
 
@@ -43,8 +47,6 @@ interface SceneProps {
 
 /** Width of the panel dock on wide screens, including its margin. */
 const dockPx = 100;
-const groundColor = '#1d3138',
-  skyColor = '#122230';
 
 type VisualPoses = RefObject<ReadonlyMap<string, AircraftPose>>;
 
@@ -113,7 +115,7 @@ function Camera({
   useEffect(() => {
     const orbit = new OrbitControls(camera, gl.domElement);
     orbit.enableDamping = true;
-    orbit.minDistance = 60;
+    orbit.minDistance = 22;
     orbit.maxDistance = 40000;
     orbit.maxPolarAngle = Math.PI / 2 - 0.05;
     controls.current = orbit;
@@ -144,7 +146,7 @@ function Camera({
     if (following && subject) {
       const pose = poses.current.get(subject.id) ?? subject.pose;
       focus.set(...toScene(pose.position));
-      camera.position.copy(focus).add(new Vector3(-95, 70, 120));
+      camera.position.copy(focus).add(new Vector3(-68, 27, 84));
       orbit.target.copy(focus);
     } else {
       const wide = mode === 'overview' || mode === 'follow';
@@ -153,11 +155,11 @@ function Camera({
         mode === 'top'
           ? new Vector3(0, 1, 0.001)
           : extent.compact
-            ? new Vector3(0.5, 0.62, 0.6)
+            ? new Vector3(0.5, 0.36, 0.6)
             : // Look along the approach when the window is taller than wide.
               wide && view.height > view.width
-              ? new Vector3(-0.3, 0.8, 0.6)
-              : new Vector3(-0.8, 0.5, 0.33),
+              ? new Vector3(-0.3, 0.5, 0.75)
+              : new Vector3(-0.8, wide ? 0.27 : 0.33, 0.33),
         (camera.fov * Math.PI) / 180,
         view.width / view.height,
         // Leave room for the header, playback bar, side panel, and aircraft tags.
@@ -206,19 +208,20 @@ function Sun({ focusPoint }: { focusPoint: RefObject<Vector3> }) {
     light.current.target.position.copy(focusPoint.current);
     light.current.position
       .copy(focusPoint.current)
-      .add(new Vector3(-180, 320, 140));
+      .addScaledVector(sunDirection, 450);
   });
   return (
     <directionalLight
       ref={light}
-      intensity={2.4}
+      color="#fff1d6"
+      intensity={3.1}
       castShadow
       shadow-mapSize={[2048, 2048]}
-      shadow-camera-left={-320}
-      shadow-camera-right={320}
-      shadow-camera-top={320}
-      shadow-camera-bottom={-320}
-      shadow-camera-far={900}
+      shadow-camera-left={-420}
+      shadow-camera-right={420}
+      shadow-camera-top={420}
+      shadow-camera-bottom={-420}
+      shadow-camera-far={1100}
       shadow-bias={-0.001}
     />
   );
@@ -257,7 +260,7 @@ function ApproachPaths({
             args={[paths.approach, 3]}
           />
         </bufferGeometry>
-        <lineBasicMaterial color="#6f93a8" transparent opacity={0.7} />
+        <lineBasicMaterial color="#ffffff" transparent opacity={0.75} />
       </lineSegments>
       {paths.holding && (
         <lineLoop>
@@ -268,9 +271,9 @@ function ApproachPaths({
             />
           </bufferGeometry>
           <lineBasicMaterial
-            color={holderColor ?? '#6f93a8'}
+            color={holderColor ?? '#ffffff'}
             transparent
-            opacity={holderColor ? 0.95 : 0.5}
+            opacity={holderColor ? 1 : 0.55}
           />
         </lineLoop>
       )}
@@ -331,6 +334,7 @@ function Aircraft({
       >
         <AircraftModel
           color={color}
+          gearDown={gearDown(aircraft)}
           tug={
             aircraft.pushbackStatus === 'ATTACHED' ||
             aircraft.pushbackStatus === 'DISCONNECTING'
@@ -356,18 +360,8 @@ export default function Scene(props: SceneProps) {
   const scenario = config.surface!;
   const extent = useMemo(() => sceneExtent(config), [config]);
   const flights = useMemo(() => getFlights(config), [config]);
-  const stands = useMemo(
-    () => [
-      ...new Map(
-        flights.flatMap(({ arrivalGround }) =>
-          arrivalGround
-            ? [[arrivalGround.stand.id, arrivalGround.stand] as const]
-            : [],
-        ),
-      ).values(),
-    ],
-    [flights],
-  );
+  const stands = useMemo(() => uniqueStands(config), [config]);
+  const scenery = useMemo(() => layoutScenery(config), [config]);
   const places = useMemo(
     () => [
       ...stands.map((stand) => ({
@@ -406,7 +400,10 @@ export default function Scene(props: SceneProps) {
         shadows="percentage"
         camera={{ position: [145, 180, 175], fov: 47, near: 2, far: 90000 }}
         // Centimeter-high markings stay stable when viewed from kilometers away.
-        gl={{ logarithmicDepthBuffer: true }}
+        gl={{
+          logarithmicDepthBuffer: true,
+          toneMapping: NeutralToneMapping,
+        }}
         dpr={[1, 1.75]}
         fallback={
           <div className="scene-fallback">
@@ -415,12 +412,16 @@ export default function Scene(props: SceneProps) {
           </div>
         }
       >
-        <color attach="background" args={[skyColor]} />
+        <color attach="background" args={[hazeColor]} />
         <fog
           attach="fog"
-          args={[skyColor, extent.radiusM * 4, extent.radiusM * 10]}
+          args={[
+            hazeColor,
+            extent.compact ? 700 : extent.radiusM * 1.8,
+            extent.compact ? 4200 : extent.radiusM * 10,
+          ]}
         />
-        <hemisphereLight args={['#cfe6f5', '#2a3b35', 1.3]} />
+        <hemisphereLight args={['#cfe6ff', '#6f8a52', 1.5]} />
         <Motion snapshot={props.snapshot} poses={poses} />
         <Camera
           extent={extent}
@@ -437,28 +438,9 @@ export default function Scene(props: SceneProps) {
           poses={poses}
           elements={labelElements}
         />
-        <mesh
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[extent.center.x, -0.6, extent.center.z]}
-          receiveShadow
-        >
-          <circleGeometry args={[extent.radiusM * 8, 64]} />
-          <meshStandardMaterial color={groundColor} roughness={1} />
-        </mesh>
-        <gridHelper
-          key={config.scenarioId}
-          args={[
-            extent.compact ? 400 : 24000,
-            extent.compact ? 20 : 24,
-            '#2d4650',
-            '#263d46',
-          ]}
-          position={[
-            extent.compact ? 0 : Math.round(extent.center.x / 1000) * 1000,
-            -0.4,
-            extent.compact ? 0 : Math.round(extent.center.z / 1000) * 1000,
-          ]}
-        />
+        <Sky />
+        <Ground config={config} extent={extent} />
+        <Trees trees={scenery.trees} />
         {props.showRoutes && (
           <ApproachPaths
             config={config}
@@ -470,43 +452,19 @@ export default function Scene(props: SceneProps) {
             }
           />
         )}
+        {scenery.terminal && <AirportBuildings layout={scenery.terminal} />}
         {stands.map((stand) => {
           const holder = holderOf(stand.clearanceZoneId);
           return (
-            <group
+            <StandView
               key={stand.id}
-              position={toScene(stand.parkingPosition)}
-              rotation={[0, toSceneHeading(stand.headingTrueRad), 0]}
-            >
-              <mesh position={[0, -0.2, 35]} receiveShadow>
-                <boxGeometry args={[80, 0.04, 140]} />
-                <meshStandardMaterial color="#46555e" roughness={1} />
-              </mesh>
-              {[-28, 28].map((east) => (
-                <mesh key={east} position={[east, 0.2, 0]}>
-                  <boxGeometry args={[0.8, 0.06, 55]} />
-                  <meshBasicMaterial
-                    color={holder ? colorFor(holder) : '#d8c98b'}
-                  />
-                </mesh>
-              ))}
-              <mesh position={[0, 0.2, -22]}>
-                <boxGeometry args={[20, 0.06, 0.7]} />
-                <meshBasicMaterial color="#d8c98b" />
-              </mesh>
-              <mesh position={[0, 8, -65]} castShadow receiveShadow>
-                <boxGeometry args={[100, 16, 25]} />
-                <meshStandardMaterial color="#6d7f8c" roughness={0.8} />
-              </mesh>
-              <mesh position={[0, 9, -52.4]}>
-                <boxGeometry args={[94, 6, 0.4]} />
-                <meshStandardMaterial
-                  color="#9fc3d6"
-                  emissive="#31505f"
-                  roughness={0.2}
-                />
-              </mesh>
-            </group>
+              stand={stand}
+              lineColor={holder ? colorFor(holder) : '#f4f5f2'}
+              aircraft={visible.find(
+                (item) =>
+                  item.assignedStandId === stand.id && item.turnaroundTasks,
+              )}
+            />
           );
         })}
         {scenario.edges
@@ -528,7 +486,7 @@ export default function Scene(props: SceneProps) {
                   edge={edge}
                   widthM={32}
                   elevation={0.03}
-                  color="#3f4e58"
+                  color="#74797b"
                   pavement
                   extendStart={extendStart}
                   extendEnd={extendEnd}
@@ -540,7 +498,7 @@ export default function Scene(props: SceneProps) {
                     widthM={0.25}
                     offsetM={side}
                     elevation={0.08}
-                    color="#63716c"
+                    color="#e3b526"
                     extendStart={extendStart}
                     extendEnd={extendEnd}
                   />
@@ -552,6 +510,7 @@ export default function Scene(props: SceneProps) {
           <RunwayView
             key={strip.id}
             strip={strip}
+            directions={config.runways!.directions}
             reservations={Object.values(state.reservations)}
             showProtection={props.showReservations}
             colorFor={colorFor}
@@ -607,7 +566,7 @@ export default function Scene(props: SceneProps) {
               edge={edge}
               widthM={0.6}
               elevation={0.16}
-              color="#a8944f"
+              color="#f0c020"
             />
           ))}
         {props.showRoutes &&

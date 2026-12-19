@@ -633,9 +633,11 @@ td {
   justify-content: space-between;
   gap: 15px;
   font-size: 0.75rem;
-  color: #a9becb;
+  color: #fff;
   pointer-events: none;
-  text-shadow: 0 1px 5px #000;
+  text-shadow:
+    0 0 3px #0009,
+    0 1px 6px #000c;
 }
 .scene-fallback {
   width: 100%;
